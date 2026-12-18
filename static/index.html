@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TikTok Live Chat Overlay</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="main-container"></div>
+
+  <template id="message-event">
+    <div class="message-row animate__animated">
+      <div class="timeline-col">
+        <div class="avatar-wrapper">
+          <div class="avatar-ring">
+            <div class="avatar-img"></div>
+            <i class="fa-solid fa-leaf ring-deco left"></i>
+            <i class="fa-solid fa-leaf ring-deco top"></i>
+          </div>
+        </div>
+        <div class="timeline-line"></div>
+        <i class="fa-solid fa-flower-tulip timeline-flower">✿</i>
+      </div>
+
+      <div class="content-col">
+        <div class="header-badges">
+          <div class="badge-pill user-box">
+            <span class="username"></span>
+            <i class="deco-flower fa-solid fa-spa"></i>
+          </div>
+        </div>
+        <div class="message-content">
+          <span class="message"></span>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <template id="interactive-event">
+    <div class="message-row interaction-bubble animate__animated">
+      <div class="timeline-col">
+        <div class="avatar-wrapper">
+          <div class="avatar-ring">
+            <div class="avatar-img" style="background-image: url('https://cdn.streamelements.com/uploads/01kajzzegwhqr6e9ba68jdxqpj.png');"></div>
+          </div>
+        </div>
+        <div class="timeline-line"></div>
+        <i class="fa-solid fa-heart timeline-flower"></i>
+      </div>
+
+      <div class="content-col">
+        <div class="header-badges">
+          <div class="badge-pill">
+            <span class="event-type-label">ALERT</span>
+            <i class="fa-solid fa-bell"></i>
+          </div>
+        </div>
+        <div class="message-content">
+          <span class="message"></span>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+  <script src="widget.js"></script>
+  <script src="bridge.js"></script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+@import url("https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css");
+
+/* Bundled offline-ready English + Thai fonts (exact match with Desktop Overlay) */
+@font-face { font-family: "Quicksand";      src: url("fonts/Quicksand-Bold.ttf") format("truetype");       font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Mali";           src: url("fonts/Mali-SemiBold.ttf") format("truetype");        font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Itim";           src: url("fonts/Itim-Regular.ttf") format("truetype");         font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Kanit";          src: url("fonts/Kanit-Medium.ttf") format("truetype");         font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Noto Sans Thai"; src: url("fonts/NotoSansThai-SemiBold.ttf") format("truetype"); font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Baloo 2";        src: url("fonts/Baloo2-SemiBold.ttf") format("truetype");      font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Nunito";         src: url("fonts/Nunito-Bold.ttf") format("truetype");          font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Fredoka";        src: url("fonts/Fredoka-SemiBold.ttf") format("truetype");     font-weight: 400 800; font-display: swap; }
+@font-face { font-family: "Poppins";        src: url("fonts/Poppins-SemiBold.ttf") format("truetype");     font-weight: 400 800; font-display: swap; }
+
+:root {
+  /* These variables are set by JS via Widget Settings (fields.json) */
+  --pill-bg-color: #E0E5FF; /* The bubble behind the name */
+  --pill-text-color: #7b7f99; /* The color of icons inside the pill */
+  --alert-bg-color: #cad1f0; /* The background for Follow/Sub alerts */
+  --alert-text-color: #7b7f99; /* Text color inside alerts */
+  --deco-color: #fefeff; /* The vertical dotted line and flowers */
+  --msg-text-color: #ffffff; /* The main chat message text */
+  --text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+  --background-color: rgba(255, 189, 134, 0);
+  --font-family: "Quicksand", "Noto Sans Thai", sans-serif;
+
+  /* Specific Icon Colors */
+  --icon-streamer: #edbadc;
+  --icon-mod: #999999;
+  --icon-vip: #edbadc;
+  --icon-sub: #848796;
+}
+
+body,
+html {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.main-container {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 20px;
+  height: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-family);
+}
+
+/* --- Row Layout --- */
+.message-row {
+  display: flex;
+  position: relative;
+  padding-bottom: 5px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* --- Timeline Column (Left) --- */
+.timeline-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-right: 15px;
+  width: 50px;
+  flex-shrink: 0;
+}
+
+.avatar-wrapper {
+  width: 54px;
+  height: 54px;
+  position: relative;
+  z-index: 2;
+}
+
+.avatar-ring {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  background-color: var(--background-color);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  border-radius: 12px;
+  box-shadow: 0 0 5px var(--background-color);
+}
+
+/* Decorative flowers on the ring */
+.ring-deco {
+  position: absolute;
+  font-size: 10px;
+  color: var(--deco-color);
+  text-shadow: 1px 1px 1px rgba(0, 0, 0, 0.5);
+}
+
+.ring-deco.left {
+  left: -5px;
+  top: 15px;
+}
+
+.ring-deco.top {
+  left: 30px;
+  top: -5px;
+  transform: rotate(45deg);
+}
+
+/* Dotted Line */
+.timeline-line {
+  flex-grow: 1;
+  width: 2px;
+  /* Gradient uses the deco color variable for the opaque part */
+  background-image: linear-gradient(
+    to bottom,
+    transparent 50%,
+    var(--deco-color) 50%
+  );
+  background-size: 2px 10px;
+  position: relative;
+  margin-top: 1px;
+  min-height: 20px;
+  z-index: 1;
+  opacity: 0.7;
+}
+
+.timeline-flower {
+  color: var(--deco-color);
+  font-size: 12px;
+  background: transparent;
+  margin-top: 15px;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
+}
+
+/* --- Content Column (Right) --- */
+.content-col {
+  padding-top: 5px;
+  flex-grow: 1;
+  min-width: 0;
+}
+
+/* Badges Header */
+.header-badges {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+/* Badge Pill Styling */
+.badge-pill {
+  background-color: var(--pill-bg-color);
+  color: var(--pill-text-color);
+  padding: 4px 12px;
+  border-radius: 15px;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+  white-space: nowrap;
+  height: 26px;
+  box-sizing: border-box;
+}
+
+.username {
+  font-weight: 800;
+  /* Color is set inline by JS based on role */
+}
+
+/* Icon specific colors using Variables */
+.badge-pill .fa-circle-check {
+  color: var(--icon-sub);
+}
+.badge-pill .fa-shield-halved {
+  color: var(--icon-mod);
+}
+.badge-pill .fa-crown {
+  color: var(--icon-vip);
+}
+.badge-pill .fa-video {
+  color: var(--icon-streamer);
+}
+
+/* Decorative flower next to name */
+.deco-flower {
+  color: var(--deco-color);
+  font-size: 12px;
+}
+
+/* Message Text */
+.message-content {
+  color: var(--msg-text-color);
+  font-size: 15px;
+  font-weight: 600;
+  text-shadow: var(--text-shadow);
+  line-height: 1.4;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.message-content .emote {
+  vertical-align: middle;
+  height: 2em;
+}
+
+/* Interaction Styling */
+.interaction-bubble .badge-pill {
+  background-color: var(--alert-bg-color);
+  color: var(--alert-text-color);
+}

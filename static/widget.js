@@ -1,0 +1,524 @@
+let options = {};
+let getMessageAlignment = () => options["alignMessages"] ?? "flex";
+let hideAfter = () => options["hideAfter"] ?? 0;
+let getMessageLimit = () => options["messagesLimit"] ?? 0;
+let animationSpeed = () => options["animationSpeed"] ?? 0;
+let outAnimation = () => options["outAnimation"] ?? "none";
+let inAnimation = () => options["inAnimation"] ?? "none";
+let getIgnoredUsers = () =>
+  (options["ignoredUsers"] || "").toLowerCase().replace(" ", "").split(",");
+
+let isHidingCommands = () =>
+  options["hideCommands"] == null
+    ? true
+    : options["hideCommands"] == "yes"
+    ? true
+    : false;
+let isShowingFollowers = () => options["showFollows"] ?? false;
+let isShowingTips = () => options["showTips"] ?? false;
+let isShowingSubscriptions = () => options["showSubscriptions"] ?? false;
+let isShowingRaids = () => options["showRaids"] ?? false;
+let isShowingCheers = () => options["showCheers"] ?? false;
+let minCheerRequirenment = () => options["minCheer"] ?? 0;
+let minTipRequirenment = () => options["minTip"] ?? 0;
+let minRaidRequirenment = () => options["minRaid"] ?? 0;
+let eventMessage = (eventType) =>
+  options[`${eventType}Message`] ?? "No message configured!";
+let currencySide = () => options["currencySide"] ?? "left";
+let currencySymbol = "$";
+
+const DEFAULT_AVATAR =
+  "https://cdn.streamelements.com/uploads/01kajzzegwhqr6e9ba68jdxqpj.png";
+
+function uuidv4() {
+  return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+    (
+      +c ^
+      (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))
+    ).toString(16)
+  );
+}
+
+const DEBUG_OPTIONS = [
+  "test_viewer",
+  "test_streamer",
+  "test_mod",
+  "test_vip",
+  "test_sub",
+];
+const DEBUG_USERSNAME = ["StarGazer", "Luna", "SakuraFan", "Pixel", "Blossom"];
+const DEBUG_TEXT = [
+  "This design is so cute! 🌸",
+  "Can I get a shoutout?",
+  "Love the vibes in here.",
+  "Is this custom CSS?",
+  "Hello from the other side! This is a really long message to test wrapping.",
+];
+
+let debugIndex = 0;
+
+window.addEventListener("onEventReceived", function (obj) {
+  if (!obj.detail.event) return;
+  const listener = obj.detail.listener;
+  const event = obj.detail;
+
+  switch (listener) {
+    case "message":
+      handleMessageEvent(event);
+      break;
+    case "delete-message":
+      $(`.message-row[data-msgid=${event.event.msgId}]`).remove();
+      return;
+    case "delete-messages":
+      $(`.message-row[data-sender=${event.event.userId}]`).remove();
+      return;
+    case "event:test":
+      var index = DEBUG_OPTIONS.indexOf(event.event.value);
+      if (index == -1) {
+        var testEvent = prepareTestEvent();
+        handleInteractionEvent(testEvent, event.event.value);
+      } else {
+        debugIndex = index;
+        handleMessageEvent(null);
+      }
+      return;
+    case "follower-latest":
+      handleInteractionEvent(event, "follow");
+      return;
+    case "gift-latest":
+      handleInteractionEvent(event, "gift");
+      return;
+    case "subscriber-latest":
+      if (event.event.isCommunityGift) return;
+      handleInteractionEvent(
+        event,
+        event.event.gifted
+          ? "giftSubscribe"
+          : event.event.bulkGifted
+          ? "bulkSubscribe"
+          : "subscribe"
+      );
+      return;
+    case "raid-latest":
+      handleInteractionEvent(event, "raid");
+      return;
+    case "cheer-latest":
+      handleInteractionEvent(event, "cheer");
+      return;
+    case "tip-latest":
+      handleInteractionEvent(event, "tip");
+      return;
+    default:
+      return;
+  }
+});
+
+window.addEventListener("onWidgetLoad", function (obj) {
+  const fieldData = obj.detail.fieldData;
+  options = fieldData;
+  if (obj.detail.currency) currencySymbol = obj.detail.currency.symbol;
+  applyDefaultStyling();
+});
+
+const FONT_STACKS = {
+  "Quicksand":      '"Quicksand", "Noto Sans Thai", sans-serif',
+  "Mali":           '"Mali", "Noto Sans Thai", sans-serif',
+  "Itim":           '"Itim", "Noto Sans Thai", sans-serif',
+  "Kanit":          '"Kanit", "Noto Sans Thai", sans-serif',
+  "Baloo 2, Mali":  '"Baloo 2", "Mali", "Noto Sans Thai", sans-serif',
+  "Nunito":         '"Nunito", "Noto Sans Thai", sans-serif',
+  "Fredoka":        '"Fredoka", "Mali", "Noto Sans Thai", sans-serif',
+  "Poppins":        '"Poppins", "Kanit", "Noto Sans Thai", sans-serif',
+  "Segoe UI":       '"Segoe UI", "Leelawadee UI", "Noto Sans Thai", sans-serif',
+};
+
+function applyDefaultStyling() {
+  $(".message-content").css(
+    "font-size",
+    (options["messageFontSize"] || "15") + "px"
+  );
+  $(".main-container").css(
+    "display",
+    options["alignMessages"] === "block" ? "flex" : "flex"
+  );
+  $(".main-container").css("flex-direction", "column");
+  $(".main-container").css(
+    "justify-content",
+    options["alignMessages"] === "block" ? "flex-start" : "flex-end"
+  );
+
+  // Font Family (bundled locally via @font-face in style.css — works offline for English + Thai)
+  const chosenFont = options["fontFamily"] || "Quicksand";
+  const fontStack =
+    FONT_STACKS[chosenFont] ||
+    chosenFont
+      .split(",")
+      .map((f) => `"${f.trim()}"`)
+      .join(", ") + ', "Noto Sans Thai", sans-serif';
+  document.documentElement.style.setProperty("--font-family", fontStack);
+
+  // Animation Speed
+  document.documentElement.style.setProperty(
+    "--animate-duration",
+    `${animationSpeed()}ms`
+  );
+
+  // --- MAP JSON OPTIONS TO CSS VARIABLES ---
+  const root = document.documentElement.style;
+
+  // Backgrounds & Text
+  if (options["pillBackgroundColor"])
+    root.setProperty("--pill-bg-color", options["pillBackgroundColor"]);
+  if (options["pillTextColor"]) {
+    root.setProperty("--pill-text-color", options["pillTextColor"]);
+    $(".username").css("color", options["viewerUsernameColor"] || options["pillTextColor"]);
+  }
+  if (options["alertBackgroundColor"])
+    root.setProperty("--alert-bg-color", options["alertBackgroundColor"]);
+  if (options["alertTextColor"])
+    root.setProperty("--alert-text-color", options["alertTextColor"]);
+  if (options["msgTextColor"])
+    root.setProperty("--msg-text-color", options["msgTextColor"]);
+  if (options["decoColor"])
+    root.setProperty("--deco-color", options["decoColor"]);
+  if (options["background-color"])
+    root.setProperty("--background-color", options["background-color"]);
+
+  // Icons
+  if (options["iconColorStreamer"])
+    root.setProperty("--icon-streamer", options["iconColorStreamer"]);
+  if (options["iconColorMod"])
+    root.setProperty("--icon-mod", options["iconColorMod"]);
+  if (options["iconColorVip"])
+    root.setProperty("--icon-vip", options["iconColorVip"]);
+  if (options["iconColorSub"])
+    root.setProperty("--icon-sub", options["iconColorSub"]);
+}
+
+function shouldShowCheers(event) {
+  return isShowingCheers() && event.event.amount >= minCheerRequirenment();
+}
+function shouldShowTips(event) {
+  return isShowingTips() && event.event.amount >= minTipRequirenment();
+}
+function shouldShowRaids(event) {
+  return isShowingRaids() && event.event.amount >= minRaidRequirenment();
+}
+
+function prepareTestEvent() {
+  let result = {
+    event: {
+      displayName: DEBUG_USERSNAME[debugIndex],
+      amount: options["eventTestAmount"],
+      name: DEBUG_USERSNAME[debugIndex],
+    },
+  };
+  debugIndex = (debugIndex + 1) % DEBUG_OPTIONS.length;
+  return result;
+}
+
+function prepareTestMessage() {
+  let result = { event: { data: { tags: {} } } };
+  result.event.data.displayName = DEBUG_USERSNAME[debugIndex];
+  result.event.data.text =
+    DEBUG_TEXT[Math.floor(Math.random() * DEBUG_TEXT.length)];
+  result.event.data.nick = DEBUG_USERSNAME[debugIndex];
+  result.event.data.userId = Math.floor(9999999 * Math.random()) + "U";
+  result.event.data.msgId = uuidv4();
+  result.event.data.avatar = DEFAULT_AVATAR;
+
+  // Simulate tags based on debug option
+  result.event.data.tags.badges = "";
+  if (DEBUG_OPTIONS[debugIndex] === "test_mod")
+    result.event.data.tags.badges = "moderator/1,subscriber/0";
+  if (DEBUG_OPTIONS[debugIndex] === "test_streamer")
+    result.event.data.tags.badges = "broadcaster/1";
+  if (DEBUG_OPTIONS[debugIndex] === "test_vip")
+    result.event.data.tags.badges = "vip/1";
+  if (DEBUG_OPTIONS[debugIndex] === "test_sub")
+    result.event.data.tags.badges = "subscriber/1";
+
+  result.event.data.badges = [];
+
+  debugIndex = (debugIndex + 1) % DEBUG_OPTIONS.length;
+  return result;
+}
+
+function shouldSkipMessage(eventData) {
+  if (getIgnoredUsers().indexOf(eventData.nick) !== -1) return true;
+  if (eventData.text.startsWith("!") && isHidingCommands()) return true;
+  return false;
+}
+
+// *** CUSTOM BADGE LOGIC ***
+function applyBadges(messageEventClone, eventData, event) {
+  let badgesContainer = messageEventClone.find(".header-badges");
+
+  if (isStreamer(event)) {
+    badgesContainer.append(
+      `<div class="badge-pill" style="padding: 4px 8px;"><i class="fa-solid fa-video"></i></div>`
+    );
+  }
+  if (isMod(event)) {
+    badgesContainer.append(
+      `<div class="badge-pill" style="padding: 4px 8px;"><i class="fa-solid fa-shield-halved"></i></div>`
+    );
+  }
+  if (isVip(event)) {
+    badgesContainer.append(
+      `<div class="badge-pill" style="padding: 4px 8px;"><i class="fa-solid fa-crown"></i></div>`
+    );
+  }
+  if (isSub(event)) {
+    badgesContainer.append(
+      `<div class="badge-pill" style="padding: 4px 8px;"><i class="fa-solid fa-circle-check"></i></div>`
+    );
+  }
+}
+
+function applyUsername(messageEventClone, eventData, event) {
+  messageEventClone.find(".username").text(eventData.displayName);
+
+  // --- AVATAR LOGIC ---
+  let avatarUrl =
+    eventData.avatar || options["defaultAvatar"] || DEFAULT_AVATAR;
+
+  if (isStreamer(event) && options["streamerAvatar"])
+    avatarUrl = options["streamerAvatar"];
+  else if (isMod(event) && options["modAvatar"])
+    avatarUrl = options["modAvatar"];
+  else if (isVip(event) && options["vipAvatar"])
+    avatarUrl = options["vipAvatar"];
+  else if (isSub(event) && options["subAvatar"])
+    avatarUrl = options["subAvatar"];
+  else if (options["defaultAvatar"]) avatarUrl = options["defaultAvatar"];
+
+  messageEventClone
+    .find(".avatar-img")
+    .css("background-image", `url(${avatarUrl})`);
+
+  // Coloring logic
+  let usernameColor = options["viewerUsernameColor"];
+  if (isStreamer(event)) usernameColor = options["streamerUsernameColor"];
+  else if (isMod(event)) usernameColor = options["modUsernameColor"];
+  else if (isVip(event)) usernameColor = options["vipUsernameColor"];
+  else if (isSub(event)) usernameColor = options["subUsernameColor"];
+
+  messageEventClone.find(".username").css("color", usernameColor);
+}
+
+function cloneMessageTemplate(eventData) {
+  var templateContent = $("#message-event").html();
+  var messageEventClone = $(templateContent).clone();
+  messageEventClone.attr("data-sender", eventData.userId);
+  messageEventClone.attr("data-msgid", eventData.msgId);
+  return messageEventClone;
+}
+
+function cloneInteractiveEvent() {
+  var templateContent = $("#interactive-event").html();
+  return $(templateContent).clone();
+}
+
+function applyMessage(event, eventData, messageEventClone) {
+  const message = event.event.renderedText ?? eventData.text;
+  const messageSpan = messageEventClone.find(".message");
+  messageSpan.append(message);
+  replaceEmotes(messageEventClone);
+}
+
+function replaceEmotes(messageRow) {
+  $(messageRow)
+    .find(".emote")
+    .each((e, emoteEl) => {
+      const imageUrl = $(emoteEl).attr("srcset")
+        ? $(emoteEl).attr("srcset").split(",")[1].slice(0, -2).trim()
+        : $(emoteEl).attr("src");
+      let img = $(`<img class="emote" src="${imageUrl}">`);
+      $(emoteEl).replaceWith(img);
+    });
+}
+
+function attachMessage(message) {
+  var last = null;
+  if (getMessageAlignment() == "block") {
+    $(".main-container").prepend(message);
+    last = $(`.message-row:nth-child(n+${getMessageLimit() + 1})`);
+  } else {
+    $(".main-container").append(message);
+    last = $(`.message-row:nth-last-child(n+${getMessageLimit() + 1})`);
+  }
+
+  if (hideAfter() != 0) {
+    message.delay(hideAfter() * 1000).queue(function () {
+      const outAnim = outAnimation();
+      if (!outAnim || outAnim === "none") {
+        this.remove();
+        return;
+      }
+      $(this)
+        .removeClass(inAnimation())
+        .addClass(outAnim)
+        .delay(animationSpeed())
+        .queue(function () {
+          this.remove();
+        })
+        .dequeue();
+    });
+  }
+
+  if (last.length > 0) {
+    const outAnim = outAnimation();
+    if (outAnim && outAnim !== "none" && !last.hasClass(outAnim)) {
+      last
+        .addClass(outAnim)
+        .delay(animationSpeed())
+        .queue(function () {
+          $(this).remove().dequeue();
+        });
+    } else {
+      last.remove();
+    }
+  }
+}
+
+function handleMessageEvent(event) {
+  if (event == null) event = prepareTestMessage();
+  let eventData = event.event.data;
+  if (shouldSkipMessage(eventData)) return;
+
+  var messageEventClone = cloneMessageTemplate(eventData);
+  applyMessage(event, eventData, messageEventClone);
+  applyUsername(messageEventClone, eventData, event);
+  applyBadges(messageEventClone, eventData, event);
+
+  const inAnim = inAnimation();
+  if (inAnim && inAnim !== "none") {
+    messageEventClone.addClass(inAnim);
+  }
+  attachMessage(messageEventClone);
+}
+
+function handleInteractionEvent(event, eventType) {
+  if (!shouldShowInteraction(eventType, event)) return;
+  const eventClone = cloneInteractiveEvent();
+
+  const giftName = event.event.giftName || "Gift";
+  const badgeLabel =
+    eventType === "gift"
+      ? `${giftName}`.toUpperCase()
+      : eventType.toUpperCase();
+  eventClone.find(".event-type-label").text(badgeLabel);
+
+  let templateMsg =
+    eventType === "gift"
+      ? options["giftMessage"] ||
+        options["tipMessage"] ||
+        "Thank you {user} for sending {amount}x {gift}!"
+      : eventMessage(eventType);
+  let displayName = event.event.displayName || event.event.name;
+  let amount = event.event.amount ?? 1;
+  let msg = GetInteractiveEventMessage(
+    displayName,
+    amount,
+    eventType,
+    templateMsg,
+    giftName
+  );
+
+  // --- EVENT AVATAR LOGIC (existing art assets only) ---
+  let eventAvatarUrl = options["defaultAvatar"] || DEFAULT_AVATAR;
+
+  if (eventType === "follow" && options["followAvatar"])
+    eventAvatarUrl = options["followAvatar"];
+  else if (eventType === "gift" && options["tipAvatar"])
+    eventAvatarUrl = options["tipAvatar"];
+  else if (eventType === "subscribe" && options["subEventAvatar"])
+    eventAvatarUrl = options["subEventAvatar"];
+  else if (eventType === "giftSubscribe" && options["giftSubAvatar"])
+    eventAvatarUrl = options["giftSubAvatar"];
+  else if (eventType === "bulkSubscribe" && options["giftSubAvatar"])
+    eventAvatarUrl = options["giftSubAvatar"];
+  else if (eventType === "tip" && options["tipAvatar"])
+    eventAvatarUrl = options["tipAvatar"];
+  else if (eventType === "cheer" && options["cheerAvatar"])
+    eventAvatarUrl = options["cheerAvatar"];
+  else if (eventType === "raid" && options["raidAvatar"])
+    eventAvatarUrl = options["raidAvatar"];
+
+  eventClone
+    .find(".avatar-img")
+    .css("background-image", `url(${eventAvatarUrl})`);
+
+  eventClone.find(".message").html(msg);
+  const inAnim = inAnimation();
+  if (inAnim && inAnim !== "none") {
+    eventClone.addClass(inAnim);
+  }
+  attachMessage(eventClone);
+}
+
+function shouldShowInteraction(eventType, event) {
+  if (eventType == "follow" && !isShowingFollowers()) return false;
+  if (eventType == "gift" && !isShowingTips()) return false;
+  if (
+    ["giftSubscribe", "bulkSubscribe", "subscribe"].includes(eventType) &&
+    !isShowingSubscriptions()
+  )
+    return false;
+  if (eventType == "raid" && !shouldShowRaids(event)) return false;
+  if (eventType == "cheer" && !shouldShowCheers(event)) return false;
+  if (eventType == "tip" && !shouldShowTips(event)) return false;
+  return true;
+}
+
+function GetInteractiveEventMessage(
+  displayName,
+  amount,
+  eventType,
+  templateMsg,
+  giftName
+) {
+  const highlightColor = options["eventHighlightedColor"] || "#FFD700";
+  const highlightedUser = `<span style='color: ${highlightColor}; font-weight: bold;'>${displayName}</span>`;
+  const highlightedGift = `<span style='color: ${highlightColor}; font-weight: bold;'>${giftName || "Gift"}</span>`;
+  let highlightedAmount = amount;
+
+  if (eventType == "tip") {
+    const formattedAmount = `${
+      currencySide() === "left" ? currencySymbol : ""
+    }${amount}${currencySide() === "right" ? currencySymbol : ""}`;
+    highlightedAmount = `<span style='color: ${highlightColor}; font-weight: bold;'>${formattedAmount}</span>`;
+  } else {
+    highlightedAmount = `<span style='color: ${highlightColor}; font-weight: bold;'>${amount}</span>`;
+  }
+  return templateMsg
+    .replace("{user}", highlightedUser)
+    .replace("{amount}", highlightedAmount)
+    .replace("{gift}", highlightedGift);
+}
+
+// StreamElements Tag Checks
+function isMod(event) {
+  return (
+    event.event.data.tags.badges &&
+    event.event.data.tags.badges.includes("moderator")
+  );
+}
+function isStreamer(event) {
+  return (
+    event.event.data.tags.badges &&
+    event.event.data.tags.badges.includes("broadcaster")
+  );
+}
+function isVip(event) {
+  return (
+    event.event.data.tags.badges && event.event.data.tags.badges.includes("vip")
+  );
+}
+function isSub(event) {
+  return (
+    event.event.data.tags.badges &&
+    event.event.data.tags.badges.includes("subscriber")
+  );
+}
