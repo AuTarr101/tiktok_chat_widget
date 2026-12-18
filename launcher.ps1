@@ -2274,6 +2274,21 @@ function Start-BackgroundSetup {
                     } catch {}
                 }
             }
+            # Fallback: scan standard Windows Python install locations (useful right after winget install)
+            foreach ($base in @("$env:LocalAppData\Programs\Python", "$env:ProgramFiles")) {
+                if (Test-Path $base) {
+                    $dirs = Get-ChildItem -Path $base -Directory -Filter "Python3*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+                    foreach ($d in $dirs) {
+                        $exe = Join-Path $d.FullName "python.exe"
+                        if (Test-Path $exe) {
+                            try {
+                                $ver = & $exe --version 2>&1
+                                if ($LASTEXITCODE -eq 0 -and $ver -match "Python 3\.") { return @{ Exe = $exe; Args = @() } }
+                            } catch {}
+                        }
+                    }
+                }
+            }
             return $null
         }
 
@@ -2294,7 +2309,7 @@ function Start-BackgroundSetup {
         }
 
         $checkProc = Start-Process -FilePath $VenvPython `
-            -ArgumentList @("-c", "import fastapi, uvicorn, TikTokLive") `
+            -ArgumentList @("-c", '"import fastapi,uvicorn,TikTokLive"') `
             -NoNewWindow -Wait -PassThru `
             -RedirectStandardOutput (Join-Path $LogDir "check.out.log") `
             -RedirectStandardError (Join-Path $LogDir "check.err.log")
@@ -2787,7 +2802,7 @@ $ShowHideOverlayBtn.Add_Click({ Set-OverlayVisible -Visible (-not $script:overla
 $ResetOverlayPosBtn.Add_Click({ Ensure-OverlayWindow; Reset-OverlayPosition; Set-Status "Reset desktop overlay position." })
 $LockOverlayCheck.Add_Checked({ $script:overlayLocked = $true; Apply-OverlayLockState; Set-Status "Desktop overlay locked (click-through)." })
 $LockOverlayCheck.Add_Unchecked({ $script:overlayLocked = $false; Apply-OverlayLockState; Set-Status "Desktop overlay unlocked (drag to move)." })
-$LogsBtn.Add_Click({ Start-Process "explorer.exe" $LogDir })
+$LogsBtn.Add_Click({ Start-Process "explorer.exe" -ArgumentList "`"$LogDir`"" })
 
 # ==============================================================================
 # MAIN STATE MACHINE & LIVE SYNC TIMERS
