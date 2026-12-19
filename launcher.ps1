@@ -2055,13 +2055,35 @@ function Stop-StaleWorkspaceProcesses {
     } catch {}
 }
 
+function Test-PortInUse {
+    param([int]$Port)
+    try {
+        $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+        foreach ($ep in $listeners) {
+            if ($ep.Port -eq $Port) { return $true }
+        }
+    } catch {}
+    return $false
+}
+
+function Find-AvailablePort {
+    param([int]$PreferredPort = 8000)
+    for ($p = $PreferredPort; $p -lt ($PreferredPort + 100); $p++) {
+        if (-not (Test-PortInUse -Port $p)) {
+            return $p
+        }
+    }
+    return $PreferredPort
+}
+
 function Start-LocalServer {
     if ($script:serverProc -and -not $script:serverProc.HasExited) {
         try { Stop-Process -Id $script:serverProc.Id -Force -ErrorAction SilentlyContinue } catch {}
         Start-Sleep -Milliseconds 350
     }
+    $script:port = Find-AvailablePort -PreferredPort ([int]$script:cfg.port)
     Remove-Item $script:serverOut, $script:serverErr -ErrorAction SilentlyContinue
-    $serverArgs = @("server.py")
+    $serverArgs = @("server.py", "--port", "$($script:port)")
     if ($ExtraArgs) { $serverArgs += $ExtraArgs }
     $script:serverProc = Start-Process -FilePath $VenvPython `
         -ArgumentList $serverArgs `
