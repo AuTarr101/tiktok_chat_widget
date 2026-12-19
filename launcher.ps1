@@ -682,6 +682,36 @@ function Render-ColorWheelBitmap {
             </Setter>
         </Style>
 
+        <!-- Mini Stepper Arrow Button (Up / Down by 1) -->
+        <Style x:Key="StepperArrowBtn" TargetType="Button">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="15"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#6E657A"/>
+            <Setter Property="FontSize" Value="8.5"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ArrBg" Background="{TemplateBinding Background}" CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ArrBg" Property="Background" Value="#E5DCF5"/>
+                                <Setter Property="Foreground" Value="#4B3B6B"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ArrBg" Property="Background" Value="#D6C7EE"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Cozy Purple Checkbox -->
         <Style x:Key="CozyCheckBox" TargetType="CheckBox">
             <Setter Property="Foreground" Value="#524763"/>
@@ -1066,11 +1096,35 @@ function Render-ColorWheelBitmap {
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="Font (px)" FontSize="11.5" Foreground="#7C728C" Margin="1,0,0,3"/>
-                                    <TextBox x:Name="FontSizeBox" Style="{StaticResource CozyTextBox}" Padding="9,5" FontSize="12"/>
+                                    <Border Background="#F4EFF9" BorderBrush="#DED5EC" BorderThickness="1.2" CornerRadius="11" Padding="6,2,3,2">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="FontSizeBox" Background="Transparent" BorderThickness="0" Foreground="#3F364C" FontSize="12.5" FontWeight="SemiBold" VerticalContentAlignment="Center" Padding="4,0"/>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <Button x:Name="FontSizeUpBtn" Content="▲" Style="{StaticResource StepperArrowBtn}" ToolTip="Increase font size by 1"/>
+                                                <Button x:Name="FontSizeDownBtn" Content="▼" Style="{StaticResource StepperArrowBtn}" ToolTip="Decrease font size by 1"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
                                     <TextBlock Text="Max Msgs" FontSize="11.5" Foreground="#7C728C" Margin="1,0,0,3"/>
-                                    <TextBox x:Name="MaxMsgsBox" Style="{StaticResource CozyTextBox}" Padding="9,5" FontSize="12"/>
+                                    <Border Background="#F4EFF9" BorderBrush="#DED5EC" BorderThickness="1.2" CornerRadius="11" Padding="6,2,3,2">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="MaxMsgsBox" Background="Transparent" BorderThickness="0" Foreground="#3F364C" FontSize="12.5" FontWeight="SemiBold" VerticalContentAlignment="Center" Padding="4,0"/>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <Button x:Name="MaxMsgsUpBtn" Content="▲" Style="{StaticResource StepperArrowBtn}" ToolTip="Increase max messages by 1"/>
+                                                <Button x:Name="MaxMsgsDownBtn" Content="▼" Style="{StaticResource StepperArrowBtn}" ToolTip="Decrease max messages by 1"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
                                 </StackPanel>
                                 <StackPanel Grid.Column="4">
                                     <TextBlock Text="Hide (sec)" FontSize="11.5" Foreground="#7C728C" Margin="1,0,0,3"/>
@@ -1246,7 +1300,11 @@ $OutAnimCombo       = $window.FindName("OutAnimCombo")
 $ChatOrderCombo     = $window.FindName("ChatOrderCombo")
 $AnimSpeedBox       = $window.FindName("AnimSpeedBox")
 $FontSizeBox        = $window.FindName("FontSizeBox")
+$FontSizeUpBtn      = $window.FindName("FontSizeUpBtn")
+$FontSizeDownBtn    = $window.FindName("FontSizeDownBtn")
 $MaxMsgsBox         = $window.FindName("MaxMsgsBox")
+$MaxMsgsUpBtn       = $window.FindName("MaxMsgsUpBtn")
+$MaxMsgsDownBtn     = $window.FindName("MaxMsgsDownBtn")
 $HideAfterBox       = $window.FindName("HideAfterBox")
 $ShowFollowsCheck   = $window.FindName("ShowFollowsCheck")
 $ShowGiftsCheck     = $window.FindName("ShowGiftsCheck")
@@ -2715,6 +2773,29 @@ $PickMsgColorBtn.Add_Click({  Open-SwatchPicker "msgTextColor"          "Message
 $PickAlertBgBtn.Add_Click({   Open-SwatchPicker "alertBackgroundColor"  "Alert Pill"  $SwatchAlertBg   $PickAlertBgBtn })
 $PickHighlightBtn.Add_Click({ Open-SwatchPicker "eventHighlightedColor" "Gift Accent" $SwatchHighlight $PickHighlightBtn })
 $PickDecoBtn.Add_Click({      Open-SwatchPicker "decoColor"             "Deco Line"   $SwatchDeco      $PickDecoBtn })
+
+# Stepper Up/Down (+1 / -1) helpers for Font Size & Max Messages
+function Step-IntBox {
+    param($Box, [int]$Delta, [int]$Min, [int]$Max, [int]$DefaultVal)
+    $val = $DefaultVal
+    try { $val = [int]$Box.Text } catch {}
+    $val = [Math]::Max($Min, [Math]::Min($Max, $val + $Delta))
+    $Box.Text = [string]$val
+}
+
+$FontSizeUpBtn.Add_Click({   Step-IntBox $FontSizeBox  1 10 48 15 })
+$FontSizeDownBtn.Add_Click({ Step-IntBox $FontSizeBox -1 10 48 15 })
+$MaxMsgsUpBtn.Add_Click({    Step-IntBox $MaxMsgsBox   1  1 25  7 })
+$MaxMsgsDownBtn.Add_Click({  Step-IntBox $MaxMsgsBox  -1  1 25  7 })
+
+$FontSizeBox.Add_KeyDown({
+    if ($_.Key -eq "Up")       { Step-IntBox $FontSizeBox  1 10 48 15; $_.Handled = $true }
+    elseif ($_.Key -eq "Down") { Step-IntBox $FontSizeBox -1 10 48 15; $_.Handled = $true }
+})
+$MaxMsgsBox.Add_KeyDown({
+    if ($_.Key -eq "Up")       { Step-IntBox $MaxMsgsBox   1  1 25  7; $_.Handled = $true }
+    elseif ($_.Key -eq "Down") { Step-IntBox $MaxMsgsBox  -1  1 25  7; $_.Handled = $true }
+})
 
 $ApplyCustomBtn.Add_Click({
     $fontSz = 15;  try { $fontSz = [Math]::Max(10,  [Math]::Min(48,   [int]$FontSizeBox.Text)) } catch {}
