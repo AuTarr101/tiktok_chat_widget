@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import random
+import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
@@ -136,6 +137,7 @@ SAMPLE_MESSAGES = [
 manager = ConnectionManager()
 runtime_config: dict[str, Any] = load_config()
 tiktok_state: dict[str, Any] = {
+    "session_id": 0,
     "active": False,
     "connected": False,
     "phase": "idle",  # idle | connecting | connected | offline | retrying
@@ -144,6 +146,42 @@ tiktok_state: dict[str, Any] = {
     "room_id": None,
 }
 tiktok_task: Optional[asyncio.Task[Any]] = None
+
+# Global bounded deduplication across reconnects
+_seen_msg_ids: set[str] = set()
+_seen_msg_order: deque[str] = deque()
+_MAX_SEEN_IDS = 500
+_recent_content_keys: dict[tuple[Any, str, str], float] = {}
+
+
+def _is_duplicate_event(
+    raw_msg_id: Any,
+    room_id: Any,
+    user_id: str,
+    content_key: str,
+    window_sec: float = 4.0,
+) -> tuple[bool, str]:
+    msg_id = str(raw_msg_id) if raw_msg_id else uuid.uuid4().hex
+    if raw_msg_id:
+        if msg_id in _seen_msg_ids:
+            return True, msg_id
+        _seen_msg_ids.add(msg_id)
+        _seen_msg_order.append(msg_id)
+        while len(_seen_msg_order) > _MAX_SEEN_IDS:
+            _seen_msg_ids.discard(_seen_msg_order.popleft())
+
+    # Secondary time-window dedup (catches replays without msg_id or duplicate frames)
+    now = time.monotonic()
+    if len(_recent_content_keys) > 400:
+        cutoff = now - 30.0
+        for k in [k for k, ts in _recent_content_keys.items() if ts < cutoff]:
+            _recent_content_keys.pop(k, None)
+    ck = (room_id, user_id, content_key)
+    prev = _recent_content_keys.get(ck)
+    if prev is not None and (now - prev) < window_sec:
+        return True, msg_id
+    _recent_content_keys[ck] = now
+    return False, msg_id
 
 
 def save_config(cfg: dict[str, Any]) -> None:
@@ -218,7 +256,31 @@ def _extract_user_info(event: Any, host_username: str) -> dict[str, Any]:
     }
 
 
-async def tiktok_listener_loop(username: str, reconnect_interval: int) -> None:
+async def _safe_close_tiktok_client(client: Any, ws_task: Optional[asyncio.Task[Any]]) -> None:
+    """Cleanly shut down a TikTokLive 7.x client inside a running asyncio loop without calling _clean_tasks()."""
+    try:
+        client.remove_all_listeners()
+    except Exception:
+        pass
+    try:
+        await asyncio.wait_for(client.disconnect(close_client=False), timeout=3.0)
+    except (asyncio.CancelledError, Exception):
+        pass
+    if ws_task is not None and not ws_task.done():
+        ws_task.cancel()
+        try:
+            await asyncio.wait_for(ws_task, timeout=1.0)
+        except (asyncio.CancelledError, Exception):
+            pass
+    web = getattr(client, "_web", None)
+    if web is not None and hasattr(web, "close"):
+        try:
+            await asyncio.wait_for(web.close(), timeout=2.0)
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+async def tiktok_listener_loop(username: str, reconnect_interval: int, my_session: int) -> None:
     clean_username = username.strip().lstrip("@")
     if not clean_username or clean_username.lower() in {"your_tiktok_username", "changeme"}:
         logger.warning(
@@ -233,49 +295,50 @@ async def tiktok_listener_loop(username: str, reconnect_interval: int) -> None:
         )
         return
 
-    seen_msg_ids: set[str] = set()
-    seen_msg_order: deque[str] = deque()
-    MAX_SEEN_IDS = 300
+    def is_current() -> bool:
+        return tiktok_state["session_id"] == my_session and tiktok_state["active"]
 
-    tiktok_state["username"] = clean_username
-    tiktok_state["active"] = True
-    tiktok_state["phase"] = "connecting"
-    tiktok_state["detail"] = f"Connecting to @{clean_username}..."
-
-    while True:
+    while is_current():
         client = TikTokLiveClient(unique_id=f"@{clean_username}")
+        ws_task: Optional[asyncio.Task[Any]] = None
+        client_room_id: Any = None
+        retry_delay = max(5, reconnect_interval)
 
         @client.on(ConnectEvent)
         async def on_connect(event: ConnectEvent) -> None:
+            nonlocal client_room_id
+            if not is_current():
+                return
+            client_room_id = getattr(event, "room_id", None)
             tiktok_state["connected"] = True
             tiktok_state["phase"] = "connected"
-            tiktok_state["room_id"] = getattr(event, "room_id", None)
+            tiktok_state["room_id"] = client_room_id
             tiktok_state["detail"] = f"Connected to @{clean_username}"
-            logger.info("Connected to TikTok Live room: @%s (room_id=%s)", clean_username, tiktok_state["room_id"])
+            logger.info("Connected to TikTok Live room: @%s (room_id=%s)", clean_username, client_room_id)
 
         @client.on(DisconnectEvent)
         async def on_disconnect(event: DisconnectEvent) -> None:
+            if not is_current():
+                return
             tiktok_state["connected"] = False
-            if tiktok_state["active"]:
-                tiktok_state["phase"] = "retrying"
-                tiktok_state["detail"] = f"Disconnected from @{clean_username} — retrying..."
+            tiktok_state["phase"] = "retrying"
+            tiktok_state["detail"] = f"Disconnected from @{clean_username} — retrying..."
             logger.warning("Disconnected from TikTok Live room: @%s", clean_username)
 
         @client.on(CommentEvent)
         async def on_comment(event: CommentEvent) -> None:
+            if not is_current():
+                return
+            info = _extract_user_info(event, clean_username)
+            text = (getattr(event, "comment", None) or getattr(event, "content", "") or "").strip()
+            if not text:
+                return
             common = getattr(event, "common", None)
             raw_msg_id = getattr(common, "msg_id", None)
-            msg_id = str(raw_msg_id) if raw_msg_id else uuid.uuid4().hex
-            if raw_msg_id:
-                if msg_id in seen_msg_ids:
-                    return
-                seen_msg_ids.add(msg_id)
-                seen_msg_order.append(msg_id)
-                while len(seen_msg_order) > MAX_SEEN_IDS:
-                    seen_msg_ids.discard(seen_msg_order.popleft())
+            is_dup, msg_id = _is_duplicate_event(raw_msg_id, client_room_id, info["userId"], f"c:{text}", window_sec=4.0)
+            if is_dup:
+                return
 
-            info = _extract_user_info(event, clean_username)
-            text = getattr(event, "comment", None) or getattr(event, "content", "") or ""
             payload = {
                 "type": "comment",
                 "username": info["username"],
@@ -289,43 +352,47 @@ async def tiktok_listener_loop(username: str, reconnect_interval: int) -> None:
                 "color": "#848796",
                 "msgId": msg_id,
             }
-            logger.info("[CHAT] %s: %s", payload["nickname"], payload["text"])
+            logger.info("[CHAT @%s] %s: %s", clean_username, payload["nickname"], payload["text"])
             await manager.broadcast(payload)
 
         @client.on(FollowEvent)
         async def on_follow(event: FollowEvent) -> None:
+            if not is_current():
+                return
             info = _extract_user_info(event, clean_username)
+            common = getattr(event, "common", None)
+            raw_msg_id = getattr(common, "msg_id", None)
+            is_dup, msg_id = _is_duplicate_event(raw_msg_id, client_room_id, info["userId"], "follow", window_sec=30.0)
+            if is_dup:
+                return
             payload = {
                 "type": "follow",
                 "username": info["username"],
                 "nickname": info["nickname"],
                 "userId": info["userId"],
-                "msgId": uuid.uuid4().hex,
+                "msgId": msg_id,
             }
-            logger.info("[FOLLOW] %s followed!", payload["nickname"])
+            logger.info("[FOLLOW @%s] %s followed!", clean_username, payload["nickname"])
             await manager.broadcast(payload)
 
         @client.on(GiftEvent)
         async def on_gift(event: GiftEvent) -> None:
+            if not is_current():
+                return
             # Wait for streakable gifts to finish streaking so we show the final total once
             if getattr(event, "streaking", False):
                 return
-
-            common = getattr(event, "common", None)
-            raw_msg_id = getattr(common, "msg_id", None)
-            msg_id = str(raw_msg_id) if raw_msg_id else uuid.uuid4().hex
-            if raw_msg_id:
-                if msg_id in seen_msg_ids:
-                    return
-                seen_msg_ids.add(msg_id)
-                seen_msg_order.append(msg_id)
-                while len(seen_msg_order) > MAX_SEEN_IDS:
-                    seen_msg_ids.discard(seen_msg_order.popleft())
 
             info = _extract_user_info(event, clean_username)
             gift_obj = getattr(event, "gift", None)
             gift_name = (getattr(gift_obj, "name", None) or "Gift").strip()
             amount = int(getattr(event, "repeat_count", None) or getattr(event, "combo_count", None) or 1)
+            common = getattr(event, "common", None)
+            raw_msg_id = getattr(common, "msg_id", None)
+            is_dup, msg_id = _is_duplicate_event(raw_msg_id, client_room_id, info["userId"], f"g:{gift_name}:{amount}", window_sec=5.0)
+            if is_dup:
+                return
+
             payload = {
                 "type": "gift",
                 "username": info["username"],
@@ -335,44 +402,52 @@ async def tiktok_listener_loop(username: str, reconnect_interval: int) -> None:
                 "userId": info["userId"],
                 "msgId": msg_id,
             }
-            logger.info("[GIFT] %s sent %dx %s!", payload["nickname"], amount, gift_name)
+            logger.info("[GIFT @%s] %s sent %dx %s!", clean_username, payload["nickname"], amount, gift_name)
             await manager.broadcast(payload)
 
         try:
+            if not is_current():
+                break
             tiktok_state["phase"] = "connecting"
             tiktok_state["detail"] = f"Connecting to @{clean_username}..."
-            logger.info("Connecting to TikTok Live for @%s ...", clean_username)
-            await client.connect()
+            logger.info("Connecting to TikTok Live for @%s (session=%d) ...", clean_username, my_session)
+            # Use client.start() + await ws_task directly to avoid TikTokLive 7.x's broken _clean_tasks() on cancel
+            ws_task = await client.start()
+            await ws_task
         except asyncio.CancelledError:
-            tiktok_state["connected"] = False
-            # Detach slow websocket teardown so stop/connect API returns instantly
-            async def _bg_disconnect(c: Any) -> None:
-                try:
-                    await asyncio.wait_for(c.disconnect(), timeout=4.0)
-                except Exception:
-                    pass
-            asyncio.create_task(_bg_disconnect(client))
+            await _safe_close_tiktok_client(client, ws_task)
             raise
         except Exception as exc:
+            if not is_current():
+                await _safe_close_tiktok_client(client, ws_task)
+                break
             tiktok_state["connected"] = False
-            if tiktok_state["active"]:
-                exc_name = type(exc).__name__
-                if "Offline" in exc_name or "offline" in str(exc).lower():
-                    tiktok_state["phase"] = "offline"
-                    tiktok_state["detail"] = f"@{clean_username} is offline — retrying in {reconnect_interval}s"
-                else:
-                    tiktok_state["phase"] = "retrying"
-                    tiktok_state["detail"] = f"Retrying @{clean_username} in {reconnect_interval}s ({exc_name})"
+            exc_name = type(exc).__name__
+            exc_str = str(exc)
+            if "DEVICE_BLOCKED" in exc_str:
+                retry_delay = 3
+                tiktok_state["phase"] = "connecting"
+                tiktok_state["detail"] = f"Refreshing TikTok session for @{clean_username}..."
+            elif "Offline" in exc_name or "offline" in exc_str.lower():
+                tiktok_state["phase"] = "offline"
+                tiktok_state["detail"] = f"@{clean_username} is offline — retrying in {retry_delay}s"
+            else:
+                tiktok_state["phase"] = "retrying"
+                tiktok_state["detail"] = f"Retrying @{clean_username} in {retry_delay}s ({exc_name})"
             logger.warning(
                 "TikTok Live connection ended/failed for @%s (%s). Retrying in %ds...",
                 clean_username,
                 exc,
-                reconnect_interval,
+                retry_delay,
             )
         finally:
-            tiktok_state["connected"] = False
+            await _safe_close_tiktok_client(client, ws_task)
+            if is_current():
+                tiktok_state["connected"] = False
 
-        await asyncio.sleep(max(5, reconnect_interval))
+        if not is_current():
+            break
+        await asyncio.sleep(retry_delay)
 
 
 def _normalize_username(raw: str) -> str:
@@ -388,6 +463,8 @@ def _normalize_username(raw: str) -> str:
 
 async def stop_tiktok_listener() -> None:
     global tiktok_task
+    # Advance session_id FIRST so any old task / lingering callback is immediately ignored
+    tiktok_state["session_id"] += 1
     old_task = tiktok_task
     tiktok_task = None
     tiktok_state["active"] = False
@@ -398,27 +475,33 @@ async def stop_tiktok_listener() -> None:
     if old_task is not None and not old_task.done():
         old_task.cancel()
         try:
-            await asyncio.wait_for(asyncio.shield(old_task), timeout=0.5)
+            await asyncio.wait_for(asyncio.shield(old_task), timeout=1.0)
         except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
             pass
 
 
 async def start_tiktok_listener(username: str) -> None:
     global tiktok_task
+    prev_user = str(tiktok_state.get("username", "")).strip().lower()
     await stop_tiktok_listener()
     clean_username = _normalize_username(username)
     runtime_config["username"] = clean_username
     tiktok_state["username"] = clean_username
+    if clean_username.lower() != prev_user:
+        # Clear stale chat events from previous room so overlays never mix rooms
+        manager.event_history.clear()
     if not clean_username or clean_username.lower() in {"your_tiktok_username", "changeme"}:
         tiktok_state["active"] = False
         tiktok_state["phase"] = "idle"
         tiktok_state["detail"] = "Preview mode (no @username)"
         return
+    tiktok_state["session_id"] += 1
+    my_session = tiktok_state["session_id"]
     tiktok_state["active"] = True
     tiktok_state["phase"] = "connecting"
     tiktok_state["detail"] = f"Connecting to @{clean_username}..."
     reconnect_interval = int(runtime_config.get("reconnect_interval", 15))
-    tiktok_task = asyncio.create_task(tiktok_listener_loop(clean_username, reconnect_interval))
+    tiktok_task = asyncio.create_task(tiktok_listener_loop(clean_username, reconnect_interval, my_session))
 
 
 @asynccontextmanager

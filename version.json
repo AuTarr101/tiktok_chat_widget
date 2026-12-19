@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "repo": "AuTarr101/tiktok_chat_widget",
   "branch": "main",
-  "notes": "Initial production release"
+  "notes": "Fix mixed room chats, duplicate messages, and event loop errors when switching TikTok rooms"
 }
