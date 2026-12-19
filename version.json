@@ -1,6 +1,6 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "repo": "AuTarr101/tiktok_chat_widget",
   "branch": "main",
-  "notes": "Fix mixed room chats, duplicate messages, and event loop errors when switching TikTok rooms"
+  "notes": "Real-time stream hardening: WebSocket ping/pong keepalive, single-socket reconnect guard, fast chat burst animation cleanup, Desktop Overlay hideAfter timer fix, concurrent connect/stop lock, room-switch chat clear, and broadcast/avatar timeouts"
 }

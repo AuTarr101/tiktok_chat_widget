@@ -84,7 +84,7 @@ class ConnectionManager:
         sent = 0
         for ws in list(self.active_connections):
             try:
-                await ws.send_text(message)
+                await asyncio.wait_for(ws.send_text(message), timeout=2.0)
                 sent += 1
             except Exception:
                 stale.append(ws)
@@ -146,6 +146,7 @@ tiktok_state: dict[str, Any] = {
     "room_id": None,
 }
 tiktok_task: Optional[asyncio.Task[Any]] = None
+_tiktok_lifecycle_lock = asyncio.Lock()
 
 # Global bounded deduplication across reconnects
 _seen_msg_ids: set[str] = set()
@@ -309,7 +310,7 @@ async def tiktok_listener_loop(username: str, reconnect_interval: int, my_sessio
             nonlocal client_room_id
             if not is_current():
                 return
-            client_room_id = getattr(event, "room_id", None)
+            client_room_id = getattr(event, "room_id", None) or getattr(client, "room_id", None)
             tiktok_state["connected"] = True
             tiktok_state["phase"] = "connected"
             tiktok_state["room_id"] = client_room_id
@@ -415,11 +416,9 @@ async def tiktok_listener_loop(username: str, reconnect_interval: int, my_sessio
             ws_task = await client.start()
             await ws_task
         except asyncio.CancelledError:
-            await _safe_close_tiktok_client(client, ws_task)
             raise
         except Exception as exc:
             if not is_current():
-                await _safe_close_tiktok_client(client, ws_task)
                 break
             tiktok_state["connected"] = False
             exc_name = type(exc).__name__
@@ -461,7 +460,7 @@ def _normalize_username(raw: str) -> str:
     return val.strip().lstrip("@").split("?")[0].split("/")[0].strip()
 
 
-async def stop_tiktok_listener() -> None:
+async def _stop_tiktok_listener_unlocked() -> None:
     global tiktok_task
     # Advance session_id FIRST so any old task / lingering callback is immediately ignored
     tiktok_state["session_id"] += 1
@@ -480,28 +479,35 @@ async def stop_tiktok_listener() -> None:
             pass
 
 
+async def stop_tiktok_listener() -> None:
+    async with _tiktok_lifecycle_lock:
+        await _stop_tiktok_listener_unlocked()
+
+
 async def start_tiktok_listener(username: str) -> None:
     global tiktok_task
-    prev_user = str(tiktok_state.get("username", "")).strip().lower()
-    await stop_tiktok_listener()
-    clean_username = _normalize_username(username)
-    runtime_config["username"] = clean_username
-    tiktok_state["username"] = clean_username
-    if clean_username.lower() != prev_user:
-        # Clear stale chat events from previous room so overlays never mix rooms
-        manager.event_history.clear()
-    if not clean_username or clean_username.lower() in {"your_tiktok_username", "changeme"}:
-        tiktok_state["active"] = False
-        tiktok_state["phase"] = "idle"
-        tiktok_state["detail"] = "Preview mode (no @username)"
-        return
-    tiktok_state["session_id"] += 1
-    my_session = tiktok_state["session_id"]
-    tiktok_state["active"] = True
-    tiktok_state["phase"] = "connecting"
-    tiktok_state["detail"] = f"Connecting to @{clean_username}..."
-    reconnect_interval = int(runtime_config.get("reconnect_interval", 15))
-    tiktok_task = asyncio.create_task(tiktok_listener_loop(clean_username, reconnect_interval, my_session))
+    async with _tiktok_lifecycle_lock:
+        prev_user = str(tiktok_state.get("username", "")).strip().lower()
+        await _stop_tiktok_listener_unlocked()
+        clean_username = _normalize_username(username)
+        runtime_config["username"] = clean_username
+        tiktok_state["username"] = clean_username
+        if prev_user and clean_username.lower() != prev_user:
+            # Clear stale chat events & notify overlays so old room chats never mix with the new room
+            manager.event_history.clear()
+            await manager.broadcast({"type": "clear"})
+        if not clean_username or clean_username.lower() in {"your_tiktok_username", "changeme"}:
+            tiktok_state["active"] = False
+            tiktok_state["phase"] = "idle"
+            tiktok_state["detail"] = "Preview mode (no @username)"
+            return
+        tiktok_state["session_id"] += 1
+        my_session = tiktok_state["session_id"]
+        tiktok_state["active"] = True
+        tiktok_state["phase"] = "connecting"
+        tiktok_state["detail"] = f"Connecting to @{clean_username}..."
+        reconnect_interval = int(runtime_config.get("reconnect_interval", 15))
+        tiktok_task = asyncio.create_task(tiktok_listener_loop(clean_username, reconnect_interval, my_session))
 
 
 @asynccontextmanager
@@ -522,8 +528,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     await manager.connect(websocket)
     try:
         while True:
-            # Keep connection open; ignore any client ping/text frames
-            await websocket.receive_text()
+            # Keep connection open; reply to client keepalive pings so tunnels never drop idle sockets
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                await websocket.send_text('{"type":"pong"}')
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception:

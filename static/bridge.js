@@ -64,6 +64,49 @@
   let reconnectDelayMs = 1500;
   const MAX_RECONNECT_DELAY_MS = 15000;
   let ws = null;
+  let reconnectTimer = null;
+  let pingInterval = null;
+  let pongTimeout = null;
+  let hasConnectedOnce = false;
+  const seenMsgIds = new Set();
+  const seenMsgQueue = [];
+  const MAX_SEEN_IDS = 200;
+
+  function isDuplicateClientMsg(msgId) {
+    if (!msgId) return false;
+    if (seenMsgIds.has(msgId)) return true;
+    seenMsgIds.add(msgId);
+    seenMsgQueue.push(msgId);
+    while (seenMsgQueue.length > MAX_SEEN_IDS) {
+      seenMsgIds.delete(seenMsgQueue.shift());
+    }
+    return false;
+  }
+
+  function stopKeepalive() {
+    if (pingInterval) {
+      clearInterval(pingInterval);
+      pingInterval = null;
+    }
+    if (pongTimeout) {
+      clearTimeout(pongTimeout);
+      pongTimeout = null;
+    }
+  }
+
+  async function loadAndDispatchFields() {
+    let fieldData = FALLBACK_FIELD_DATA;
+    try {
+      const response = await fetch("fields.json", { cache: "no-store" });
+      if (response.ok) {
+        const loaded = await response.json();
+        fieldData = Object.assign({}, FALLBACK_FIELD_DATA, loaded);
+      }
+    } catch (err) {
+      console.warn("[bridge] Could not load fields.json, using defaults:", err);
+    }
+    dispatchWidgetLoad(fieldData);
+  }
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -194,28 +237,85 @@
   }
 
   function connectWebSocket() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    stopKeepalive();
+
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${protocol}//${location.host}/ws`;
 
+    let socket;
     try {
-      ws = new WebSocket(wsUrl);
+      socket = new WebSocket(wsUrl);
+      ws = socket;
     } catch (err) {
       console.error("[bridge] WebSocket init failed:", err);
       scheduleReconnect();
       return;
     }
 
-    ws.addEventListener("open", function () {
+    socket.addEventListener("open", function () {
+      if (ws !== socket) return;
       console.info("[bridge] Connected to", wsUrl);
       reconnectDelayMs = 1500;
+      if (hasConnectedOnce) {
+        // Re-sync customizations if anything changed while briefly disconnected
+        loadAndDispatchFields();
+      }
+      hasConnectedOnce = true;
+
+      // Send keepalive ping every 25s so Cloudflare/lhr.life tunnels never drop idle sockets
+      stopKeepalive();
+      pingInterval = setInterval(function () {
+        if (ws !== socket || socket.readyState !== WebSocket.OPEN) {
+          stopKeepalive();
+          return;
+        }
+        try {
+          socket.send("ping");
+          if (pongTimeout) clearTimeout(pongTimeout);
+          pongTimeout = setTimeout(function () {
+            console.warn("[bridge] Keepalive pong timed out; reconnecting...");
+            try { socket.close(); } catch (_) {}
+          }, 10000);
+        } catch (_) {
+          try { socket.close(); } catch (__) {}
+        }
+      }, 25000);
     });
 
-    ws.addEventListener("message", function (event) {
+    socket.addEventListener("message", function (event) {
+      if (ws !== socket) return;
       try {
         const payload = JSON.parse(event.data);
-        if (payload && payload.type === "config_update" && payload.fieldData) {
+        if (!payload) return;
+        if (payload.type === "pong") {
+          if (pongTimeout) {
+            clearTimeout(pongTimeout);
+            pongTimeout = null;
+          }
+          return;
+        }
+        if (payload.type === "clear") {
+          seenMsgIds.clear();
+          seenMsgQueue.length = 0;
+          window.dispatchEvent(
+            new CustomEvent("onEventReceived", { detail: { listener: "clear-chat", event: {} } })
+          );
+          return;
+        }
+        if (payload.type === "config_update" && payload.fieldData) {
           const merged = Object.assign({}, FALLBACK_FIELD_DATA, payload.fieldData);
           dispatchWidgetLoad(merged);
+          return;
+        }
+        if (payload.msgId && isDuplicateClientMsg(String(payload.msgId))) {
           return;
         }
         const seEvent = buildStreamElementsEvent(payload);
@@ -227,37 +327,34 @@
       }
     });
 
-    ws.addEventListener("close", function () {
+    socket.addEventListener("close", function () {
+      if (ws !== socket) return;
+      ws = null;
+      stopKeepalive();
       console.warn("[bridge] WebSocket closed. Reconnecting...");
       scheduleReconnect();
     });
 
-    ws.addEventListener("error", function (err) {
+    socket.addEventListener("error", function (err) {
+      if (ws !== socket) return;
       console.error("[bridge] WebSocket error:", err);
-      if (ws && ws.readyState !== WebSocket.CLOSED) {
-        ws.close();
+      if (socket.readyState !== WebSocket.CLOSED) {
+        try { socket.close(); } catch (_) {}
       }
     });
   }
 
   function scheduleReconnect() {
-    setTimeout(connectWebSocket, reconnectDelayMs);
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(function () {
+      reconnectTimer = null;
+      connectWebSocket();
+    }, reconnectDelayMs);
     reconnectDelayMs = Math.min(reconnectDelayMs * 1.5, MAX_RECONNECT_DELAY_MS);
   }
 
   async function init() {
-    let fieldData = FALLBACK_FIELD_DATA;
-    try {
-      const response = await fetch("fields.json", { cache: "no-store" });
-      if (response.ok) {
-        const loaded = await response.json();
-        fieldData = Object.assign({}, FALLBACK_FIELD_DATA, loaded);
-      }
-    } catch (err) {
-      console.warn("[bridge] Could not load fields.json, using defaults:", err);
-    }
-
-    dispatchWidgetLoad(fieldData);
+    await loadAndDispatchFields();
     connectWebSocket();
   }
 

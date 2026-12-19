@@ -293,16 +293,20 @@ function Normalize-TikTokUsername {
     return $v.Trim()
 }
 
-# Cache existing avatar URLs from fields.json (reusing existing art assets only)
+# Cache existing avatar URLs from fields.json (reusing existing art assets only, 3s timeout so UI never stalls)
 function Get-AvatarBitmap {
     param([string]$Url)
     if ([string]::IsNullOrWhiteSpace($Url)) { return $null }
     if ($script:avatarCache.ContainsKey($Url)) { return $script:avatarCache[$Url] }
     try {
-        $wc = New-Object System.Net.WebClient
-        $bytes = $wc.DownloadData($Url)
-        $wc.Dispose()
-        $ms = New-Object System.IO.MemoryStream(, $bytes)
+        $req = [System.Net.HttpWebRequest]::Create($Url)
+        $req.Timeout = 3000
+        $req.ReadWriteTimeout = 3000
+        $resp = $req.GetResponse()
+        $ms = New-Object System.IO.MemoryStream
+        $resp.GetResponseStream().CopyTo($ms)
+        $resp.Close()
+        $ms.Position = 0
         $bi = New-Object System.Windows.Media.Imaging.BitmapImage
         $bi.BeginInit()
         $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
@@ -1749,6 +1753,11 @@ function Add-OverlayChatItem {
     if ($null -eq $script:overlayStack -or -not $script:overlayVisible) { return }
 
     $evType = [string]$Ev.type
+    if ($evType -eq "clear") {
+        $script:overlayStack.Children.Clear()
+        $script:overlayEventHistory.Clear()
+        return
+    }
     if ($evType -eq "config_update" -and $Ev.fieldData) {
         foreach ($p in $Ev.fieldData.PSObject.Properties) {
             $script:overlayFields[$p.Name] = $p.Value
@@ -2071,11 +2080,15 @@ function Add-OverlayChatItem {
     if ($hideSec -gt 0) {
         $ht = New-Object System.Windows.Threading.DispatcherTimer
         $ht.Interval = [TimeSpan]::FromSeconds($hideSec)
-        $targetRow = $rowGrid
-        $targetTrans = $translate
-        $targetScale = $scale
+        $ht.Tag = @{ Row = $rowGrid; Trans = $translate; Scale = $scale }
         $ht.Add_Tick({
-            $this.Stop()
+            param($sender, $e)
+            $sender.Stop()
+            $ctx = $sender.Tag
+            if (-not $ctx) { return }
+            $targetRow = $ctx.Row
+            $targetTrans = $ctx.Trans
+            $targetScale = $ctx.Scale
             if (-not ($script:overlayStack -and $script:overlayStack.Children.Contains($targetRow))) { return }
             $outAnim = [string]$script:overlayFields["outAnimation"]
             if (-not $outAnim -or $outAnim -eq "none") {
@@ -2085,11 +2098,13 @@ function Add-OverlayChatItem {
             $outMs = 450; try { $outMs = [Math]::Max(120, [Math]::Min(1200, [int]$script:overlayFields["animationSpeed"])) } catch {}
             $outDur = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds($outMs))
             $outFade = New-Object System.Windows.Media.Animation.DoubleAnimation(1, 0, $outDur)
-            $outFade.Add_Completed({
-                if ($script:overlayStack -and $script:overlayStack.Children.Contains($targetRow)) {
-                    $script:overlayStack.Children.Remove($targetRow)
+            $stackRef = $script:overlayStack
+            $rowToRemove = $targetRow
+            $outFade.Add_Completed(({
+                if ($stackRef -and $stackRef.Children.Contains($rowToRemove)) {
+                    $stackRef.Children.Remove($rowToRemove)
                 }
-            })
+            }).GetNewClosure())
             $targetRow.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $outFade)
             if ($outAnim -eq "animate__fadeOutUp") {
                 $targetTrans.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0, -16, $outDur)))
@@ -2123,7 +2138,7 @@ function Set-OverlayVisible {
             if ($evRes) {
                 $script:overlayEventSeq = [int]$evRes.seq
                 if ($evRes.events -and $script:overlayStack.Children.Count -eq 0) {
-                    $recent = @($evRes.events | Where-Object { $_.type -ne "config_update" } | Select-Object -Last 3)
+                    $recent = @($evRes.events | Where-Object { $_.type -ne "config_update" -and $_.type -ne "clear" } | Select-Object -Last 3)
                     foreach ($rev in $recent) {
                         try { Add-OverlayChatItem -Ev $rev } catch {}
                     }
@@ -2648,8 +2663,13 @@ function Invoke-ConnectAction {
 
     if ($script:phase -eq "running" -or $script:phase -eq "starting_tunnel") {
         try {
+            $prevActiveUser = ([string]$script:tiktokActiveUser).Trim().ToLower()
             $body = @{ username = $newUser } | ConvertTo-Json -Compress
             $res = Invoke-Utf8Json -Uri "http://127.0.0.1:$($script:port)/tiktok/connect" -Method "POST" -Body $body -TimeoutMs 2000
+            if ($prevActiveUser -and $prevActiveUser -ne $newUser.ToLower()) {
+                if ($null -ne $script:overlayStack) { $script:overlayStack.Children.Clear() }
+                $script:overlayEventHistory.Clear()
+            }
             $script:tiktokActive = $true
             $script:tiktokConnected = $false
             $script:tiktokActiveUser = $newUser

@@ -66,6 +66,13 @@ window.addEventListener("onEventReceived", function (obj) {
     case "message":
       handleMessageEvent(event);
       break;
+    case "clear-chat":
+      $(".main-container > .message-row").each(function () {
+        const t = $(this).data("hideTimer");
+        if (t) clearTimeout(t);
+      });
+      $(".main-container").empty();
+      return;
     case "delete-message":
       $(`.message-row[data-msgid=${event.event.msgId}]`).remove();
       return;
@@ -350,45 +357,66 @@ function replaceEmotes(messageRow) {
     });
 }
 
+function removeMessageRow($row, immediate) {
+  if (!$row || $row.length === 0) return;
+  const hideTimer = $row.data("hideTimer");
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    $row.removeData("hideTimer");
+  }
+  const outAnim = outAnimation();
+  if (immediate || !outAnim || outAnim === "none") {
+    $row.remove();
+    return;
+  }
+  if ($row.attr("data-exiting") === "1") return;
+  $row.attr("data-exiting", "1");
+  const inAnim = inAnimation();
+  if (inAnim && inAnim !== "none") $row.removeClass(inAnim);
+  $row.addClass(outAnim);
+  const dur = Math.max(80, Number(animationSpeed()) || 400);
+  setTimeout(function () {
+    $row.remove();
+  }, dur);
+}
+
 function attachMessage(message) {
-  var last = null;
+  const limit = getMessageLimit();
   if (getMessageAlignment() == "block") {
     $(".main-container").prepend(message);
-    last = $(`.message-row:nth-child(n+${getMessageLimit() + 1})`);
   } else {
     $(".main-container").append(message);
-    last = $(`.message-row:nth-last-child(n+${getMessageLimit() + 1})`);
   }
 
-  if (hideAfter() != 0) {
-    message.delay(hideAfter() * 1000).queue(function () {
-      const outAnim = outAnimation();
-      if (!outAnim || outAnim === "none") {
-        this.remove();
-        return;
-      }
-      $(this)
-        .removeClass(inAnimation())
-        .addClass(outAnim)
-        .delay(animationSpeed())
-        .queue(function () {
-          this.remove();
-        })
-        .dequeue();
-    });
+  if (hideAfter() > 0) {
+    const t = setTimeout(function () {
+      removeMessageRow(message, false);
+    }, hideAfter() * 1000);
+    message.data("hideTimer", t);
   }
 
-  if (last.length > 0) {
-    const outAnim = outAnimation();
-    if (outAnim && outAnim !== "none" && !last.hasClass(outAnim)) {
-      last
-        .addClass(outAnim)
-        .delay(animationSpeed())
-        .queue(function () {
-          $(this).remove().dequeue();
-        });
-    } else {
-      last.remove();
+  if (limit > 0) {
+    // Only count active (non-exiting) rows against the visible limit
+    const activeRows = $(".main-container > .message-row:not([data-exiting='1'])");
+    const overflow = activeRows.length - limit;
+    if (overflow > 0) {
+      const toRemove =
+        getMessageAlignment() == "block"
+          ? activeRows.slice(limit)
+          : activeRows.slice(0, overflow);
+      toRemove.each(function () {
+        removeMessageRow($(this), false);
+      });
+    }
+    // Hard DOM safety cap during extreme chat bursts so exiting nodes never pile up
+    const allRows = $(".main-container > .message-row");
+    const hardCap = limit + 6;
+    if (allRows.length > hardCap) {
+      const extra =
+        getMessageAlignment() == "block"
+          ? allRows.slice(hardCap)
+          : allRows.slice(0, allRows.length - hardCap);
+      extra.remove();
     }
   }
 }
