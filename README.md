@@ -28,6 +28,7 @@ A self-hosted, portable TikTok Live chat & gift overlay with a cozy pastel deskt
 - **Desktop Transparent Overlay:** Always-on-top frameless floral chat overlay synced in real time over games or your display, with drag/resize and **Lock (Click-Through)**.
 - **Background Tray Mode:** Clicking **✕** hides the app to the Windows System Tray (keeping the overlay & tunnel running). Reopen by double-clicking the Desktop shortcut or clicking the tray icon (under `^`). Click **Quit** (or tray → **Stop & Quit**) to shut everything down cleanly.
 - **Resizable Window:** Drag any edge/corner or use the maximize button (`□`) to size the control window comfortably.
+- **One-Click In-App Updates:** Automatically checks GitHub for newer versions on boot and shows an optional **Update Now** banner. Updating preserves your `config.json`, merges your saved `static/fields.json` customizations, keeps `.venv/` and `bin/` intact, and relaunches automatically (no Git required).
 
 ---
 
@@ -39,6 +40,8 @@ tiktok_chat_widget/
 ├── Create-Shortcut.bat    # Creates Desktop (+ optional Startup) shortcut
 ├── launch_hidden.vbs      # Silent Windows launcher wrapper
 ├── launcher.ps1           # Resizable pastel WPF desktop app + transparent overlay
+├── updater.ps1            # One-click GitHub in-place updater (preserves user settings)
+├── version.json           # App version metadata for automatic update checks
 ├── create_shortcuts.ps1   # Shortcut installer with custom icon
 ├── server.py              # FastAPI + WebSocket + TikTokLive backend
 ├── config.json            # Saved TikTok @username & port
@@ -64,3 +67,8 @@ tiktok_chat_widget/
 ## Moving to Another PC
 
 Copy the folder (you can omit `.venv/`, `bin/`, and `logs/` to keep the zip small — they rebuild automatically on first launch; keep `static/`, `assets/`, and the root scripts). Double-click `Create-Shortcut.bat` or `start.bat` on the new PC and you're ready!
+
+## Publishing an Update (For Maintainers)
+
+1. Make your changes and bump `"version"` (and optional `"notes"`) in `version.json` (e.g., `"1.0.1"` or `"1.1.0"`).
+2. Commit and push to `main` on GitHub — every existing user will automatically see an **Update vX.Y.Z available → Update Now** banner on their next launch.

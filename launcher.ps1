@@ -101,6 +101,8 @@ $LogDir = Join-Path $Root "logs"
 $VenvDir = Join-Path $Root ".venv"
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 $ConfigPath = Join-Path $Root "config.json"
+$VersionPath = Join-Path $Root "version.json"
+$UpdaterPath = Join-Path $Root "updater.ps1"
 $FieldsPath = Join-Path $Root "static\fields.json"
 $FontsDir = Join-Path $Root "static\fonts"
 $RequirementsPath = Join-Path $Root "requirements.txt"
@@ -131,6 +133,23 @@ $script:tiktokActiveUser = ""
 $script:connectStartedAt = $null
 $script:setupJob = $null
 $script:setupRunspace = $null
+$script:updateCheckJob = $null
+$script:updateCheckRunspace = $null
+$script:updateCheckAsync = $null
+$script:availableUpdate = $null
+$script:localVersionInfo = @{
+    version = "1.0.0"
+    repo    = "AuTarr101/tiktok_chat_widget"
+    branch  = "main"
+}
+if (Test-Path $VersionPath) {
+    try {
+        $vRaw = Get-Content $VersionPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($vRaw.version) { $script:localVersionInfo.version = [string]$vRaw.version }
+        if ($vRaw.repo)    { $script:localVersionInfo.repo    = [string]$vRaw.repo }
+        if ($vRaw.branch)  { $script:localVersionInfo.branch  = [string]$vRaw.branch }
+    } catch {}
+}
 $script:phase = "setup"
 $script:phaseStartedAt = Get-Date
 $script:cloudflaredExe = ""
@@ -787,7 +806,10 @@ function Render-ColorWheelBitmap {
                         </Border>
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="TikTok Chat Overlay" FontSize="15.5" FontWeight="Bold" Foreground="#3F364C"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="TikTok Chat Overlay" FontSize="15.5" FontWeight="Bold" Foreground="#3F364C"/>
+                                <TextBlock x:Name="VersionBadgeText" Text="v1.0.0" FontSize="10.5" FontWeight="SemiBold" Foreground="#A59BB8" VerticalAlignment="Bottom" Margin="7,0,0,2"/>
+                            </StackPanel>
                             <TextBlock x:Name="OverlayCountText" Text="0 overlays connected" FontSize="11.5" Foreground="#948AA3"/>
                         </StackPanel>
 
@@ -803,6 +825,25 @@ function Render-ColorWheelBitmap {
                 <!-- Scrollable Main Body (Row 1) -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
                     <StackPanel>
+
+                <!-- ========================================================= -->
+                <!-- OPT-IN PASTEL UPDATE BANNER (Hidden unless newer version) -->
+                <!-- ========================================================= -->
+                <Border x:Name="UpdateBanner" Visibility="Collapsed" Opacity="0" Background="#EDF9F3" BorderBrush="#A6DFC5" BorderThickness="1.2" CornerRadius="12" Padding="12,9" Margin="0,0,0,11">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                            <TextBlock x:Name="UpdateTitleText" Text="Update available!" FontSize="12" FontWeight="Bold" Foreground="#25644B"/>
+                            <TextBlock x:Name="UpdateNotesText" Text="Click Update Now — your settings stay saved." FontSize="10.5" Foreground="#4A7E68" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <Button x:Name="UpdateNowBtn" Grid.Column="1" Content="Update Now" Style="{StaticResource MintButton}" Padding="11,5" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <Button x:Name="DismissUpdateBtn" Grid.Column="2" Content="✕" Width="22" Height="22" Background="Transparent" BorderThickness="0" Foreground="#5A8E78" FontSize="11" FontWeight="Bold" Cursor="Hand" VerticalAlignment="Center" ToolTip="Dismiss"/>
+                    </Grid>
+                </Border>
 
                 <!-- ========================================================= -->
                 <!-- BOOT-UP SPINNING LOADER WITH PERCENTAGE & ETA             -->
@@ -1244,10 +1285,18 @@ $window = [Windows.Markup.XamlReader]::Load($reader)
 $HeaderBar          = $window.FindName("HeaderBar")
 $HeaderIconImage    = $window.FindName("HeaderIconImage")
 $HeaderFallbackEmoji= $window.FindName("HeaderFallbackEmoji")
+$VersionBadgeText   = $window.FindName("VersionBadgeText")
 $OverlayCountText   = $window.FindName("OverlayCountText")
 $MinBtn             = $window.FindName("MinBtn")
 $MaxBtn             = $window.FindName("MaxBtn")
 $CloseBtn           = $window.FindName("CloseBtn")
+
+$UpdateBanner       = $window.FindName("UpdateBanner")
+$UpdateTitleText    = $window.FindName("UpdateTitleText")
+$UpdateNotesText    = $window.FindName("UpdateNotesText")
+$UpdateNowBtn       = $window.FindName("UpdateNowBtn")
+$DismissUpdateBtn   = $window.FindName("DismissUpdateBtn")
+$VersionBadgeText.Text = "v$($script:localVersionInfo.version)"
 
 $BootLoaderPanel    = $window.FindName("BootLoaderPanel")
 $SpinnerArc         = $window.FindName("SpinnerArc")
@@ -2307,6 +2356,14 @@ function Cleanup-Processes {
     if ($script:serverProc -and -not $script:serverProc.HasExited) {
         try { Stop-Process -Id $script:serverProc.Id -Force -ErrorAction SilentlyContinue } catch {}
     }
+    if ($script:updateCheckJob) {
+        try { $script:updateCheckJob.Stop(); $script:updateCheckJob.Dispose() } catch {}
+        $script:updateCheckJob = $null
+    }
+    if ($script:updateCheckRunspace) {
+        try { $script:updateCheckRunspace.Close(); $script:updateCheckRunspace.Dispose() } catch {}
+        $script:updateCheckRunspace = $null
+    }
     if ($script:setupJob) {
         try { $script:setupJob.Stop(); $script:setupJob.Dispose() } catch {}
     }
@@ -2423,6 +2480,47 @@ function Start-BackgroundSetup {
     $script:setupAsync = $ps.BeginInvoke()
 }
 
+# Non-blocking background GitHub update check (0ms impact on boot, silently skipped if offline)
+function Start-UpdateCheck {
+    $rs = [RunspaceFactory]::CreateRunspace()
+    $rs.Open()
+    $ps = [PowerShell]::Create()
+    $ps.Runspace = $rs
+    [void]$ps.AddScript({
+        param([string]$LocalVer, [string]$Repo, [string]$Branch)
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        try {
+            $url = "https://raw.githubusercontent.com/$Repo/$Branch/version.json?t=$([DateTime]::UtcNow.Ticks)"
+            $req = [System.Net.HttpWebRequest]::Create($url)
+            $req.UserAgent = "TikTokChatOverlay-UpdateCheck"
+            $req.Timeout = 5000
+            $resp = $req.GetResponse()
+            $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+            $raw = $sr.ReadToEnd()
+            $sr.Close(); $resp.Close()
+            $remote = $raw | ConvertFrom-Json
+            if ($remote -and $remote.version) {
+                $rVer = [System.Version]::Parse(([string]$remote.version).TrimStart('v'))
+                $lVer = [System.Version]::Parse(([string]$LocalVer).TrimStart('v'))
+                if ($rVer -gt $lVer) {
+                    return @{
+                        HasUpdate = $true
+                        Version   = [string]$remote.version
+                        Notes     = if ($remote.notes) { [string]$remote.notes } else { "New improvements & fixes — your settings stay saved." }
+                        Repo      = if ($remote.repo) { [string]$remote.repo } else { $Repo }
+                        Branch    = if ($remote.branch) { [string]$remote.branch } else { $Branch }
+                    }
+                }
+            }
+        } catch {}
+        return @{ HasUpdate = $false }
+    }).AddArgument($script:localVersionInfo.version).AddArgument($script:localVersionInfo.repo).AddArgument($script:localVersionInfo.branch)
+
+    $script:updateCheckRunspace = $rs
+    $script:updateCheckJob = $ps
+    $script:updateCheckAsync = $ps.BeginInvoke()
+}
+
 # ==============================================================================
 # UI INTERACTIONS & SMOOTH TRANSITIONS
 # ==============================================================================
@@ -2465,6 +2563,27 @@ $window.Add_Loaded({
     Start-BootSpinner
     Set-BootProgress -Percent 12 -Stage "Checking Python & Cloudflare..." -Eta "Usually ~12–18 seconds"
     Start-BackgroundSetup
+    Start-UpdateCheck
+})
+
+$DismissUpdateBtn.Add_Click({
+    $UpdateBanner.Visibility = "Collapsed"
+})
+
+$UpdateNowBtn.Add_Click({
+    if (-not (Test-Path $UpdaterPath)) {
+        Set-Status "Updater script not found (updater.ps1)."
+        return
+    }
+    $repo   = if ($script:availableUpdate -and $script:availableUpdate.Repo)   { $script:availableUpdate.Repo }   else { $script:localVersionInfo.repo }
+    $branch = if ($script:availableUpdate -and $script:availableUpdate.Branch) { $script:availableUpdate.Branch } else { $script:localVersionInfo.branch }
+    $tVer   = if ($script:availableUpdate -and $script:availableUpdate.Version){ $script:availableUpdate.Version } else { "" }
+
+    $uArgs = @("-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$UpdaterPath`"", "-ParentPid", "$PID", "-Repo", "`"$repo`"", "-Branch", "`"$branch`"")
+    if ($tVer) { $uArgs += @("-TargetVersion", "`"$tVer`"") }
+    Start-Process -FilePath "powershell.exe" -ArgumentList $uArgs -WindowStyle Hidden
+    $script:allowExit = $true
+    $window.Close()
 })
 
 # Smooth Animated Accordion Toggle (chevron rotation + smooth panel glide/fade)
@@ -2928,6 +3047,25 @@ $timer.Add_Tick({
         $window.Activate()
         $window.Topmost = $false
         Animate-Fade -Element $window -From 0.0 -To 1.0 -Ms 170
+    }
+
+    # Check if background GitHub update check finished
+    if ($script:updateCheckAsync -and $script:updateCheckAsync.IsCompleted) {
+        try {
+            $uRes = $script:updateCheckJob.EndInvoke($script:updateCheckAsync)
+            if ($uRes -and $uRes[0].HasUpdate) {
+                $script:availableUpdate = $uRes[0]
+                $UpdateTitleText.Text = "Update v$($uRes[0].Version) available"
+                $UpdateNotesText.Text = $uRes[0].Notes
+                $UpdateBanner.Visibility = "Visible"
+                Animate-Fade -Element $UpdateBanner -From 0.0 -To 1.0 -Ms 240
+            }
+        } catch {}
+        try { $script:updateCheckJob.Dispose() } catch {}
+        try { $script:updateCheckRunspace.Close(); $script:updateCheckRunspace.Dispose() } catch {}
+        $script:updateCheckJob = $null
+        $script:updateCheckRunspace = $null
+        $script:updateCheckAsync = $null
     }
 
     switch ($script:phase) {
