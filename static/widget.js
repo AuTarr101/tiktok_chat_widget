@@ -1,6 +1,33 @@
 let options = {};
 let getMessageAlignment = () => options["alignMessages"] ?? "flex";
 let hideAfter = () => options["hideAfter"] ?? 0;
+let idleFadeAfter = () => {
+  const v = options["idleFadeAfter"];
+  if (v === undefined || v === null || v === "") return 15;
+  return Math.max(0, Number(v) || 0);
+};
+let idleFadeTimer = null;
+
+function wakeChatContainer() {
+  if (idleFadeTimer) {
+    clearTimeout(idleFadeTimer);
+    idleFadeTimer = null;
+  }
+  $(".main-container").removeClass("chat-idle");
+}
+
+function resetIdleFadeTimer() {
+  wakeChatContainer();
+  const sec = idleFadeAfter();
+  if (sec > 0) {
+    idleFadeTimer = setTimeout(function () {
+      idleFadeTimer = null;
+      if ($(".main-container > .message-row").length > 0) {
+        $(".main-container").addClass("chat-idle");
+      }
+    }, sec * 1000);
+  }
+}
 let getMessageLimit = () => options["messagesLimit"] ?? 0;
 let animationSpeed = () => options["animationSpeed"] ?? 0;
 let outAnimation = () => options["outAnimation"] ?? "none";
@@ -67,6 +94,7 @@ window.addEventListener("onEventReceived", function (obj) {
       handleMessageEvent(event);
       break;
     case "clear-chat":
+      wakeChatContainer();
       $(".main-container > .message-row").each(function () {
         const t = $(this).data("hideTimer");
         if (t) clearTimeout(t);
@@ -166,6 +194,13 @@ function applyDefaultStyling() {
 
   // Animation Speed
   root.setProperty("--animate-duration", `${animationSpeed()}ms`);
+
+  // Sync idle auto-fade timer (wakes briefly on style edits so changes are visible)
+  if (idleFadeAfter() <= 0) {
+    wakeChatContainer();
+  } else if ($(".main-container > .message-row").length > 0) {
+    resetIdleFadeTimer();
+  }
 
   // --- MAP JSON OPTIONS TO CSS VARIABLES ---
 
@@ -381,6 +416,7 @@ function removeMessageRow($row, immediate) {
 }
 
 function attachMessage(message) {
+  resetIdleFadeTimer();
   const limit = getMessageLimit();
   if (getMessageAlignment() == "block") {
     $(".main-container").prepend(message);

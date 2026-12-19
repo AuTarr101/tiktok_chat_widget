@@ -51,6 +51,13 @@ html {
   width: 100%;
   box-sizing: border-box;
   font-family: var(--font-family);
+  opacity: 1;
+  transition: opacity 0.45s ease-out;
+}
+
+.main-container.chat-idle {
+  opacity: 0;
+  transition: opacity 1.8s ease-in-out;
 }
 
 /* --- Row Layout --- */

@@ -168,6 +168,8 @@ $script:overlayVisible = $false
 $script:overlayLocked = $false
 $script:overlayEventSeq = 0
 $script:overlayEventHistory = New-Object System.Collections.ArrayList
+$script:overlayIdleTimer = $null
+$script:overlayIsIdle = $false
 $script:avatarCache = @{}
 $script:overlayFields = @{
     pillBackgroundColor   = "#E0E5FF"
@@ -203,6 +205,7 @@ $script:overlayFields = @{
     messageFontSize       = 15
     messagesLimit         = 7
     hideAfter             = 0
+    idleFadeAfter         = 15
     showFollows           = $true
     showTips              = $true
     hideCommands          = "yes"
@@ -1177,6 +1180,31 @@ function Render-ColorWheelBitmap {
                                 </StackPanel>
                             </Grid>
 
+                            <!-- Idle Auto-Fade -->
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-fade when idle (sec)" FontSize="11.5" Foreground="#7C728C" Margin="1,0,0,1"/>
+                                    <TextBlock Text="Slowly fades chat out when quiet; wakes on new activity (0 = off)" FontSize="10.2" Foreground="#A197B2" Margin="1,0,8,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Width="88" Background="#F4EFF9" BorderBrush="#DED5EC" BorderThickness="1.2" CornerRadius="11" Padding="6,2,3,2" VerticalAlignment="Center">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="IdleFadeBox" Background="Transparent" BorderThickness="0" Foreground="#3F364C" FontSize="12.5" FontWeight="SemiBold" VerticalContentAlignment="Center" Padding="4,0"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <Button x:Name="IdleFadeUpBtn" Content="▲" Style="{StaticResource StepperArrowBtn}" ToolTip="Increase idle fade seconds by 1"/>
+                                            <Button x:Name="IdleFadeDownBtn" Content="▼" Style="{StaticResource StepperArrowBtn}" ToolTip="Decrease idle fade seconds by 1"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
                             <!-- Toggles -->
                             <CheckBox x:Name="ShowFollowsCheck" Content="Show Follow Alerts" Style="{StaticResource CozyCheckBox}" Margin="1,0,1,6"/>
                             <CheckBox x:Name="ShowGiftsCheck" Content="Show TikTok Gift Alerts" Style="{StaticResource CozyCheckBox}" Margin="1,0,1,6"/>
@@ -1359,6 +1387,9 @@ $MaxMsgsBox         = $window.FindName("MaxMsgsBox")
 $MaxMsgsUpBtn       = $window.FindName("MaxMsgsUpBtn")
 $MaxMsgsDownBtn     = $window.FindName("MaxMsgsDownBtn")
 $HideAfterBox       = $window.FindName("HideAfterBox")
+$IdleFadeBox        = $window.FindName("IdleFadeBox")
+$IdleFadeUpBtn      = $window.FindName("IdleFadeUpBtn")
+$IdleFadeDownBtn    = $window.FindName("IdleFadeDownBtn")
 $ShowFollowsCheck   = $window.FindName("ShowFollowsCheck")
 $ShowGiftsCheck     = $window.FindName("ShowGiftsCheck")
 $HideCommandsCheck  = $window.FindName("HideCommandsCheck")
@@ -1521,6 +1552,52 @@ function Apply-FontToChildren {
     }
 }
 
+function Wake-OverlayChat {
+    if ($null -ne $script:overlayIdleTimer) {
+        $script:overlayIdleTimer.Stop()
+    }
+    if ($null -ne $script:overlayStack) {
+        if ($script:overlayIsIdle -or $script:overlayStack.Opacity -lt 0.99) {
+            $script:overlayIsIdle = $false
+            $dur = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(450))
+            $ease = New-Object System.Windows.Media.CubicEase
+            $ease.EasingMode = [System.Windows.Media.EasingMode]::EaseOut
+            $fadeIn = New-Object System.Windows.Media.Animation.DoubleAnimation($script:overlayStack.Opacity, 1.0, $dur)
+            $fadeIn.EasingFunction = $ease
+            $script:overlayStack.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fadeIn)
+        }
+    }
+}
+
+function Reset-OverlayIdleTimer {
+    Wake-OverlayChat
+    $idleSec = 15
+    try {
+        if ($null -ne $script:overlayFields["idleFadeAfter"] -and [string]$script:overlayFields["idleFadeAfter"] -ne "") {
+            $idleSec = [Math]::Max(0, [Math]::Min(600, [int]$script:overlayFields["idleFadeAfter"]))
+        }
+    } catch {}
+    if ($idleSec -le 0) { return }
+    if ($null -eq $script:overlayIdleTimer) {
+        $script:overlayIdleTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $script:overlayIdleTimer.Add_Tick({
+            param($s, $e)
+            $s.Stop()
+            if ($null -ne $script:overlayStack -and $script:overlayStack.Children.Count -gt 0) {
+                $script:overlayIsIdle = $true
+                $dur = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(1800))
+                $ease = New-Object System.Windows.Media.CubicEase
+                $ease.EasingMode = [System.Windows.Media.EasingMode]::EaseInOut
+                $fadeOut = New-Object System.Windows.Media.Animation.DoubleAnimation($script:overlayStack.Opacity, 0.0, $dur)
+                $fadeOut.EasingFunction = $ease
+                $script:overlayStack.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fadeOut)
+            }
+        })
+    }
+    $script:overlayIdleTimer.Interval = [TimeSpan]::FromSeconds($idleSec)
+    $script:overlayIdleTimer.Start()
+}
+
 function Apply-OverlayLayoutSettings {
     if ($null -eq $script:overlayWin) { return }
     $fontKey = [string]$script:overlayFields["fontFamily"]
@@ -1539,6 +1616,13 @@ function Apply-OverlayLayoutSettings {
             }
         } else {
             Apply-FontToChildren $script:overlayStack $ff
+        }
+        $idleCheck = 15
+        try { $idleCheck = [Math]::Max(0, [int]$script:overlayFields["idleFadeAfter"]) } catch {}
+        if ($idleCheck -le 0) {
+            Wake-OverlayChat
+        } elseif ($script:overlayStack.Children.Count -gt 0) {
+            Reset-OverlayIdleTimer
         }
     }
 }
@@ -1560,6 +1644,7 @@ function Sync-CustomizationInputs {
     if (-not $FontSizeBox.IsKeyboardFocused)  { $FontSizeBox.Text  = [string]$script:overlayFields["messageFontSize"] }
     if (-not $MaxMsgsBox.IsKeyboardFocused)   { $MaxMsgsBox.Text   = [string]$script:overlayFields["messagesLimit"] }
     if (-not $HideAfterBox.IsKeyboardFocused) { $HideAfterBox.Text = [string]$script:overlayFields["hideAfter"] }
+    if (-not $IdleFadeBox.IsKeyboardFocused)  { $IdleFadeBox.Text  = [string]$script:overlayFields["idleFadeAfter"] }
     $ShowFollowsCheck.IsChecked = [bool]$script:overlayFields["showFollows"]
     $ShowGiftsCheck.IsChecked = [bool]$script:overlayFields["showTips"]
     $HideCommandsCheck.IsChecked = ([string]$script:overlayFields["hideCommands"] -eq "yes")
@@ -1754,6 +1839,7 @@ function Add-OverlayChatItem {
 
     $evType = [string]$Ev.type
     if ($evType -eq "clear") {
+        Wake-OverlayChat
         $script:overlayStack.Children.Clear()
         $script:overlayEventHistory.Clear()
         return
@@ -2117,6 +2203,7 @@ function Add-OverlayChatItem {
         })
         $ht.Start()
     }
+    Reset-OverlayIdleTimer
 }
 
 function Set-OverlayVisible {
@@ -2926,6 +3013,8 @@ $FontSizeUpBtn.Add_Click({   Step-IntBox $FontSizeBox  1 10 48 15 })
 $FontSizeDownBtn.Add_Click({ Step-IntBox $FontSizeBox -1 10 48 15 })
 $MaxMsgsUpBtn.Add_Click({    Step-IntBox $MaxMsgsBox   1  1 25  7 })
 $MaxMsgsDownBtn.Add_Click({  Step-IntBox $MaxMsgsBox  -1  1 25  7 })
+$IdleFadeUpBtn.Add_Click({   Step-IntBox $IdleFadeBox  1  0 600 15 })
+$IdleFadeDownBtn.Add_Click({ Step-IntBox $IdleFadeBox -1  0 600 15 })
 
 $FontSizeBox.Add_KeyDown({
     if ($_.Key -eq "Up")       { Step-IntBox $FontSizeBox  1 10 48 15; $_.Handled = $true }
@@ -2935,16 +3024,22 @@ $MaxMsgsBox.Add_KeyDown({
     if ($_.Key -eq "Up")       { Step-IntBox $MaxMsgsBox   1  1 25  7; $_.Handled = $true }
     elseif ($_.Key -eq "Down") { Step-IntBox $MaxMsgsBox  -1  1 25  7; $_.Handled = $true }
 })
+$IdleFadeBox.Add_KeyDown({
+    if ($_.Key -eq "Up")       { Step-IntBox $IdleFadeBox  1  0 600 15; $_.Handled = $true }
+    elseif ($_.Key -eq "Down") { Step-IntBox $IdleFadeBox -1  0 600 15; $_.Handled = $true }
+})
 
 $ApplyCustomBtn.Add_Click({
     $fontSz = 15;  try { $fontSz = [Math]::Max(10,  [Math]::Min(48,   [int]$FontSizeBox.Text)) } catch {}
     $maxM   = 7;   try { $maxM   = [Math]::Max(1,   [Math]::Min(25,   [int]$MaxMsgsBox.Text)) } catch {}
     $hideS  = 0;   try { $hideS  = [Math]::Max(0,   [Math]::Min(600,  [int]$HideAfterBox.Text)) } catch {}
+    $idleS  = 15;  try { $idleS  = [Math]::Max(0,   [Math]::Min(600,  [int]$IdleFadeBox.Text)) } catch {}
     $animSp = 600; try { $animSp = [Math]::Max(120, [Math]::Min(1800, [int]$AnimSpeedBox.Text)) } catch {}
 
     $FontSizeBox.Text  = [string]$fontSz
     $MaxMsgsBox.Text   = [string]$maxM
     $HideAfterBox.Text = [string]$hideS
+    $IdleFadeBox.Text  = [string]$idleS
     $AnimSpeedBox.Text = [string]$animSp
 
     $updates = @{
@@ -2968,6 +3063,7 @@ $ApplyCustomBtn.Add_Click({
         messageFontSize       = $fontSz
         messagesLimit         = $maxM
         hideAfter             = $hideS
+        idleFadeAfter         = $idleS
         showFollows           = [bool]$ShowFollowsCheck.IsChecked
         showTips              = [bool]$ShowGiftsCheck.IsChecked
         hideCommands          = if ($HideCommandsCheck.IsChecked) { "yes" } else { "no" }
@@ -3005,6 +3101,7 @@ $ResetCustomBtn.Add_Click({
     $FontSizeBox.Text = "15"
     $MaxMsgsBox.Text = "7"
     $HideAfterBox.Text = "0"
+    $IdleFadeBox.Text = "15"
     $ShowFollowsCheck.IsChecked = $true
     $ShowGiftsCheck.IsChecked = $true
     $HideCommandsCheck.IsChecked = $true

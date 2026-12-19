@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "repo": "AuTarr101/tiktok_chat_widget",
   "branch": "main",
-  "notes": "Real-time stream hardening: WebSocket ping/pong keepalive, single-socket reconnect guard, fast chat burst animation cleanup, Desktop Overlay hideAfter timer fix, concurrent connect/stop lock, room-switch chat clear, and broadcast/avatar timeouts"
+  "notes": "Add smooth idle auto-fade: chat slowly fades out after quiet time (default 15s, configurable in Customizations) and fades right back in when someone chats again, synced across Web and Desktop overlays"
 }
