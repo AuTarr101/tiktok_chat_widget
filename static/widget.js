@@ -133,14 +133,14 @@ const FONT_STACKS = {
 };
 
 function applyDefaultStyling() {
-  $(".message-content").css(
-    "font-size",
-    (options["messageFontSize"] || "15") + "px"
-  );
-  $(".main-container").css(
-    "display",
-    options["alignMessages"] === "block" ? "flex" : "flex"
-  );
+  const root = document.documentElement.style;
+
+  // Font Size via CSS variable (persists for ALL existing AND all future incoming messages!)
+  const fontSizePx = `${options["messageFontSize"] || 15}px`;
+  root.setProperty("--message-font-size", fontSizePx);
+  $(".message-content").css("font-size", "");
+
+  $(".main-container").css("display", "flex");
   $(".main-container").css("flex-direction", "column");
   $(".main-container").css(
     "justify-content",
@@ -155,23 +155,22 @@ function applyDefaultStyling() {
       .split(",")
       .map((f) => `"${f.trim()}"`)
       .join(", ") + ', "Noto Sans Thai", sans-serif';
-  document.documentElement.style.setProperty("--font-family", fontStack);
+  root.setProperty("--font-family", fontStack);
 
   // Animation Speed
-  document.documentElement.style.setProperty(
-    "--animate-duration",
-    `${animationSpeed()}ms`
-  );
+  root.setProperty("--animate-duration", `${animationSpeed()}ms`);
 
   // --- MAP JSON OPTIONS TO CSS VARIABLES ---
-  const root = document.documentElement.style;
 
   // Backgrounds & Text
   if (options["pillBackgroundColor"])
     root.setProperty("--pill-bg-color", options["pillBackgroundColor"]);
   if (options["pillTextColor"]) {
     root.setProperty("--pill-text-color", options["pillTextColor"]);
-    $(".username").css("color", options["viewerUsernameColor"] || options["pillTextColor"]);
+    $(".username").css(
+      "color",
+      options["viewerUsernameColor"] || options["pillTextColor"]
+    );
   }
   if (options["alertBackgroundColor"])
     root.setProperty("--alert-bg-color", options["alertBackgroundColor"]);
@@ -181,6 +180,8 @@ function applyDefaultStyling() {
     root.setProperty("--msg-text-color", options["msgTextColor"]);
   if (options["decoColor"])
     root.setProperty("--deco-color", options["decoColor"]);
+  if (options["eventHighlightedColor"])
+    root.setProperty("--event-highlight-color", options["eventHighlightedColor"]);
   if (options["background-color"])
     root.setProperty("--background-color", options["background-color"]);
 
@@ -193,6 +194,16 @@ function applyDefaultStyling() {
     root.setProperty("--icon-vip", options["iconColorVip"]);
   if (options["iconColorSub"])
     root.setProperty("--icon-sub", options["iconColorSub"]);
+
+  // Trim excess messages immediately if messagesLimit was lowered
+  const limit = getMessageLimit();
+  if (limit > 0) {
+    const excess =
+      getMessageAlignment() === "block"
+        ? $(`.message-row:nth-child(n+${limit + 1})`)
+        : $(`.message-row:nth-last-child(n+${limit + 1})`);
+    if (excess.length > 0) excess.remove();
+  }
 }
 
 function shouldShowCheers(event) {
@@ -479,18 +490,18 @@ function GetInteractiveEventMessage(
   templateMsg,
   giftName
 ) {
-  const highlightColor = options["eventHighlightedColor"] || "#FFD700";
-  const highlightedUser = `<span style='color: ${highlightColor}; font-weight: bold;'>${displayName}</span>`;
-  const highlightedGift = `<span style='color: ${highlightColor}; font-weight: bold;'>${giftName || "Gift"}</span>`;
+  const highlightStyle = "color: var(--event-highlight-color); font-weight: bold;";
+  const highlightedUser = `<span style='${highlightStyle}'>${displayName}</span>`;
+  const highlightedGift = `<span style='${highlightStyle}'>${giftName || "Gift"}</span>`;
   let highlightedAmount = amount;
 
   if (eventType == "tip") {
     const formattedAmount = `${
       currencySide() === "left" ? currencySymbol : ""
     }${amount}${currencySide() === "right" ? currencySymbol : ""}`;
-    highlightedAmount = `<span style='color: ${highlightColor}; font-weight: bold;'>${formattedAmount}</span>`;
+    highlightedAmount = `<span style='${highlightStyle}'>${formattedAmount}</span>`;
   } else {
-    highlightedAmount = `<span style='color: ${highlightColor}; font-weight: bold;'>${amount}</span>`;
+    highlightedAmount = `<span style='${highlightStyle}'>${amount}</span>`;
   }
   return templateMsg
     .replace("{user}", highlightedUser)

@@ -1444,11 +1444,11 @@ function Sync-CustomizationInputs {
     Select-ComboByTag $InAnimCombo    ([string]$script:overlayFields["inAnimation"])
     Select-ComboByTag $OutAnimCombo   ([string]$script:overlayFields["outAnimation"])
     Select-ComboByTag $ChatOrderCombo ([string]$script:overlayFields["alignMessages"])
-    $AnimSpeedBox.Text = [string]$script:overlayFields["animationSpeed"]
+    if (-not $AnimSpeedBox.IsKeyboardFocused) { $AnimSpeedBox.Text = [string]$script:overlayFields["animationSpeed"] }
 
-    $FontSizeBox.Text = [string]$script:overlayFields["messageFontSize"]
-    $MaxMsgsBox.Text = [string]$script:overlayFields["messagesLimit"]
-    $HideAfterBox.Text = [string]$script:overlayFields["hideAfter"]
+    if (-not $FontSizeBox.IsKeyboardFocused)  { $FontSizeBox.Text  = [string]$script:overlayFields["messageFontSize"] }
+    if (-not $MaxMsgsBox.IsKeyboardFocused)   { $MaxMsgsBox.Text   = [string]$script:overlayFields["messagesLimit"] }
+    if (-not $HideAfterBox.IsKeyboardFocused) { $HideAfterBox.Text = [string]$script:overlayFields["hideAfter"] }
     $ShowFollowsCheck.IsChecked = [bool]$script:overlayFields["showFollows"]
     $ShowGiftsCheck.IsChecked = [bool]$script:overlayFields["showTips"]
     $HideCommandsCheck.IsChecked = ([string]$script:overlayFields["hideCommands"] -eq "yes")
@@ -1665,7 +1665,7 @@ function Add-OverlayChatItem {
     $decoCol  = [string]($script:overlayFields["decoColor"]);           if (-not $decoCol)  { $decoCol = "#fefeff" }
     $hlCol    = [string]($script:overlayFields["eventHighlightedColor"]);if (-not $hlCol)   { $hlCol = "#edbadc" }
 
-    $fontSize = 15; try { $fontSize = [Math]::Max(10, [Math]::Min(32, [int]$script:overlayFields["messageFontSize"])) } catch {}
+    $fontSize = 15; try { $fontSize = [Math]::Max(10, [Math]::Min(48, [int]$script:overlayFields["messageFontSize"])) } catch {}
     $limit    = 7;  try { $limit    = [Math]::Max(1,  [Math]::Min(25, [int]$script:overlayFields["messagesLimit"])) } catch {}
 
     # Filter rules matching widget.js
@@ -2576,6 +2576,7 @@ function Update-InlineWheelUi {
             $script:overlayFields[$k] = $hex
             if ($script:wheelState.ActiveSwatch) { $script:wheelState.ActiveSwatch.Background = $brush }
             if ($k -eq "pillTextColor") {
+                $script:overlayFields["alertTextColor"]        = $hex
                 $script:overlayFields["viewerUsernameColor"]   = $hex
                 $script:overlayFields["modUsernameColor"]      = $hex
                 $script:overlayFields["subUsernameColor"]      = $hex
@@ -2694,10 +2695,15 @@ $PickHighlightBtn.Add_Click({ Open-SwatchPicker "eventHighlightedColor" "Gift Ac
 $PickDecoBtn.Add_Click({      Open-SwatchPicker "decoColor"             "Deco Line"   $SwatchDeco      $PickDecoBtn })
 
 $ApplyCustomBtn.Add_Click({
-    $fontSz = 15;  try { $fontSz = [Math]::Max(10,  [Math]::Min(32,   [int]$FontSizeBox.Text)) } catch {}
+    $fontSz = 15;  try { $fontSz = [Math]::Max(10,  [Math]::Min(48,   [int]$FontSizeBox.Text)) } catch {}
     $maxM   = 7;   try { $maxM   = [Math]::Max(1,   [Math]::Min(25,   [int]$MaxMsgsBox.Text)) } catch {}
     $hideS  = 0;   try { $hideS  = [Math]::Max(0,   [Math]::Min(600,  [int]$HideAfterBox.Text)) } catch {}
     $animSp = 600; try { $animSp = [Math]::Max(120, [Math]::Min(1800, [int]$AnimSpeedBox.Text)) } catch {}
+
+    $FontSizeBox.Text  = [string]$fontSz
+    $MaxMsgsBox.Text   = [string]$maxM
+    $HideAfterBox.Text = [string]$hideS
+    $AnimSpeedBox.Text = [string]$animSp
 
     $updates = @{
         pillBackgroundColor   = [string]$script:overlayFields["pillBackgroundColor"]

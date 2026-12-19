@@ -19,6 +19,8 @@
   --alert-text-color: #7b7f99; /* Text color inside alerts */
   --deco-color: #fefeff; /* The vertical dotted line and flowers */
   --msg-text-color: #ffffff; /* The main chat message text */
+  --message-font-size: 15px; /* Message text font size */
+  --event-highlight-color: #edbadc; /* Highlight color for user/gift/amount in alerts */
   --text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
   --background-color: rgba(255, 189, 134, 0);
   --font-family: "Quicksand", "Noto Sans Thai", sans-serif;
@@ -171,13 +173,13 @@ html {
   gap: 5px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
   white-space: nowrap;
-  height: 26px;
+  min-height: 26px;
   box-sizing: border-box;
 }
 
 .username {
   font-weight: 800;
-  /* Color is set inline by JS based on role */
+  color: var(--pill-text-color);
 }
 
 /* Icon specific colors using Variables */
@@ -203,7 +205,7 @@ html {
 /* Message Text */
 .message-content {
   color: var(--msg-text-color);
-  font-size: 15px;
+  font-size: var(--message-font-size);
   font-weight: 600;
   text-shadow: var(--text-shadow);
   line-height: 1.4;
