@@ -1,6 +1,6 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "repo": "AuTarr101/tiktok_chat_widget",
   "branch": "main",
-  "notes": "Add smooth idle auto-fade: chat slowly fades out after quiet time (default 15s, configurable in Customizations) and fades right back in when someone chats again, synced across Web and Desktop overlays"
+  "notes": "Fix Save & Apply echo/persistence bugs, add proper On/Off toggle for Auto-fade chat when idle, fix Desktop Overlay WPF opacity lock & filter history leak, and smooth empty-container wake handling"
 }

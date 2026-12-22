@@ -52,6 +52,7 @@ html {
   box-sizing: border-box;
   font-family: var(--font-family);
   opacity: 1;
+  will-change: opacity;
   transition: opacity 0.45s ease-out;
 }
 

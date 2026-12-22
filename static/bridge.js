@@ -8,6 +8,7 @@
     showTips: true,
     decoColor: "#fefeff",
     hideAfter: 0,
+    idleFadeEnabled: true,
     idleFadeAfter: 15,
     modAvatar: "https://cdn.streamelements.com/uploads/01kb54rm2ym9a3y4vf7a77avtw.png",
     showRaids: true,

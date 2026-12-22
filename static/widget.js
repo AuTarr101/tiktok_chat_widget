@@ -6,6 +6,10 @@ let idleFadeAfter = () => {
   if (v === undefined || v === null || v === "") return 15;
   return Math.max(0, Number(v) || 0);
 };
+let isIdleFadeEnabled = () => {
+  if (options["idleFadeEnabled"] === false) return false;
+  return idleFadeAfter() > 0;
+};
 let idleFadeTimer = null;
 
 function wakeChatContainer() {
@@ -18,11 +22,12 @@ function wakeChatContainer() {
 
 function resetIdleFadeTimer() {
   wakeChatContainer();
+  if (!isIdleFadeEnabled()) return;
   const sec = idleFadeAfter();
   if (sec > 0) {
     idleFadeTimer = setTimeout(function () {
       idleFadeTimer = null;
-      if ($(".main-container > .message-row").length > 0) {
+      if (isIdleFadeEnabled() && $(".main-container > .message-row").length > 0) {
         $(".main-container").addClass("chat-idle");
       }
     }, sec * 1000);
@@ -196,7 +201,7 @@ function applyDefaultStyling() {
   root.setProperty("--animate-duration", `${animationSpeed()}ms`);
 
   // Sync idle auto-fade timer (wakes briefly on style edits so changes are visible)
-  if (idleFadeAfter() <= 0) {
+  if (!isIdleFadeEnabled()) {
     wakeChatContainer();
   } else if ($(".main-container > .message-row").length > 0) {
     resetIdleFadeTimer();
@@ -244,7 +249,11 @@ function applyDefaultStyling() {
       getMessageAlignment() === "block"
         ? $(`.message-row:nth-child(n+${limit + 1})`)
         : $(`.message-row:nth-last-child(n+${limit + 1})`);
-    if (excess.length > 0) excess.remove();
+    if (excess.length > 0) {
+      excess.each(function () {
+        removeMessageRow($(this), true);
+      });
+    }
   }
 }
 
@@ -402,6 +411,7 @@ function removeMessageRow($row, immediate) {
   const outAnim = outAnimation();
   if (immediate || !outAnim || outAnim === "none") {
     $row.remove();
+    if ($(".main-container > .message-row").length === 0) wakeChatContainer();
     return;
   }
   if ($row.attr("data-exiting") === "1") return;
@@ -412,6 +422,7 @@ function removeMessageRow($row, immediate) {
   const dur = Math.max(80, Number(animationSpeed()) || 400);
   setTimeout(function () {
     $row.remove();
+    if ($(".main-container > .message-row").length === 0) wakeChatContainer();
   }, dur);
 }
 
