@@ -122,7 +122,8 @@ $script:serverProc = $null
 $script:cfProc = $null
 $script:tunnelUrl = ""
 $script:tunnelRegistered = $false
-$script:tunnelProvider = "cloudflare" # cloudflare | localhostrun
+$script:tunnelFailed = $false
+$script:tunnelProvider = "cloudflare" # cloudflare | cloudflare_http2 | localhostrun
 $script:tunnelUrlFoundAt = $null
 $script:tunnelVerifyJob = $null
 $script:tunnelVerifyRunspace = $null
@@ -959,9 +960,12 @@ function Render-ColorWheelBitmap {
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Transparent Link" FontSize="12.5" FontWeight="SemiBold" Foreground="#6E657A" VerticalAlignment="Center"/>
-                        <Border x:Name="TunnelBadge" Grid.Column="1" Background="#F3EFF9" CornerRadius="9" Padding="8,2.5">
-                            <TextBlock x:Name="TunnelBadgeText" Text="Starting" FontSize="11" FontWeight="SemiBold" Foreground="#7A7089"/>
-                        </Border>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="RetryTunnelBtn" Content="↻ Retry" Style="{StaticResource NeutralButton}" Padding="8,2.5" FontSize="11" Margin="0,0,6,0" Visibility="Collapsed" ToolTip="Reconnect HTTPS tunnel"/>
+                            <Border x:Name="TunnelBadge" Background="#F3EFF9" CornerRadius="9" Padding="8,2.5">
+                                <TextBlock x:Name="TunnelBadgeText" Text="Starting" FontSize="11" FontWeight="SemiBold" Foreground="#7A7089"/>
+                            </Border>
+                        </StackPanel>
                     </Grid>
 
                     <Grid Margin="1,0,0,0">
@@ -1372,6 +1376,7 @@ $ConnectToggleBtn   = $window.FindName("ConnectToggleBtn")
 
 $TunnelBadge        = $window.FindName("TunnelBadge")
 $TunnelBadgeText    = $window.FindName("TunnelBadgeText")
+$RetryTunnelBtn     = $window.FindName("RetryTunnelBtn")
 $LinkHighlight      = $window.FindName("LinkHighlight")
 $TunnelLinkText     = $window.FindName("TunnelLinkText")
 $CopiedInlineText   = $window.FindName("CopiedInlineText")
@@ -2406,7 +2411,11 @@ function Start-TunnelVerification {
     $ps.Runspace = $rs
     [void]$ps.AddScript({
         param([string]$TargetUrl)
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288
+        } catch {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        }
         $hostName = ([Uri]$TargetUrl).Host
         $dohUrl = "https://1.1.1.1/dns-query?name=$hostName&type=A"
 
@@ -2436,8 +2445,8 @@ function Start-TunnelVerification {
         # Step 2: Flush local Windows DNS cache (best-effort) so stale NXDOMAIN won't linger
         try { Start-Process -FilePath "ipconfig.exe" -ArgumentList "/flushdns" -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue } catch {}
 
-        # Step 3: Verify actual HTTPS reachability on /health (up to 15s)
-        for ($j = 0; $j -lt 5; $j++) {
+        # Step 3: Verify actual HTTPS reachability on /health (up to ~25s; re-flush DNS if ISP lags)
+        for ($j = 0; $j -lt 10; $j++) {
             try {
                 $hReq = [System.Net.HttpWebRequest]::Create("$TargetUrl/health")
                 $hReq.Timeout = 5000
@@ -2447,8 +2456,13 @@ function Start-TunnelVerification {
                 if ($code -eq 200) {
                     return @{ Ok = $true; Reason = "OK" }
                 }
-            } catch {}
-            Start-Sleep -Seconds 2
+            } catch {
+                $msg = $_.Exception.Message
+                if ($j -eq 2 -or $j -eq 5 -or ($msg -match "resolved|name")) {
+                    try { Start-Process -FilePath "ipconfig.exe" -ArgumentList "/flushdns" -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue } catch {}
+                }
+            }
+            Start-Sleep -Milliseconds 2500
         }
         return @{ Ok = $false; Reason = "HTTPS health check failed" }
     }).AddArgument($Url)
@@ -2468,13 +2482,15 @@ function Start-FallbackSshTunnel {
     $script:tunnelProvider = "localhostrun"
     $script:tunnelUrl = ""
     $script:tunnelRegistered = $false
+    $script:tunnelFailed = $false
     $script:tunnelUrlFoundAt = $null
     $script:phaseStartedAt = Get-Date
+    $RetryTunnelBtn.Visibility = "Collapsed"
     $TunnelLinkText.Text = "Connecting backup HTTPS tunnel..."
     $TunnelLinkText.Foreground = Set-Brush "#948AA3"
     Set-TunnelBadge -Text "Fallback..." -BgHex "#FFF4E4" -TextHex "#8A5E25"
     Set-BootProgress -Percent 68 -Stage "Cloudflare busy — switching to backup tunnel..." -Eta "About 4–6s remaining"
-    Set-Status "Cloudflare rate-limited (429) — switching to instant backup HTTPS tunnel..."
+    Set-Status "Cloudflare busy — switching to instant backup HTTPS tunnel..."
 
     $sshExe = (Get-Command ssh.exe -ErrorAction SilentlyContinue).Source
     if (-not $sshExe) { $sshExe = "$env:SystemRoot\System32\OpenSSH\ssh.exe" }
@@ -2483,7 +2499,7 @@ function Start-FallbackSshTunnel {
     }
 
     $script:cfProc = Start-Process -FilePath $sshExe `
-        -ArgumentList @("-T", "-n", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30", "-R", "80:127.0.0.1:$($script:port)", "nokey@localhost.run", "--", "--output=json") `
+        -ArgumentList @("-T", "-n", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=25", "-o", "ServerAliveCountMax=3", "-o", "ExitOnForwardFailure=yes", "-R", "80:127.0.0.1:$($script:port)", "nokey@localhost.run", "--", "--output=json") `
         -WorkingDirectory $Root `
         -WindowStyle Hidden `
         -RedirectStandardOutput $script:cfOut `
@@ -2492,24 +2508,32 @@ function Start-FallbackSshTunnel {
 }
 
 function Start-CloudflaredTunnel {
+    param([string]$Protocol = "quic")
     Stop-TunnelVerifier
     if ($script:cfProc -and -not $script:cfProc.HasExited) {
         try { Stop-Process -Id $script:cfProc.Id -Force -ErrorAction SilentlyContinue } catch {}
         Start-Sleep -Milliseconds 350
     }
     Remove-Item $script:cfOut, $script:cfErr -ErrorAction SilentlyContinue
-    $script:tunnelProvider = "cloudflare"
+    $script:tunnelProvider = if ($Protocol -eq "http2") { "cloudflare_http2" } else { "cloudflare" }
     $script:tunnelUrl = ""
     $script:tunnelRegistered = $false
+    $script:tunnelFailed = $false
     $script:tunnelUrlFoundAt = $null
-    $TunnelLinkText.Text = "Preparing verified HTTPS link..."
+    $script:phaseStartedAt = Get-Date
+    $RetryTunnelBtn.Visibility = "Collapsed"
+    $TunnelLinkText.Text = if ($Protocol -eq "http2") { "Retrying Cloudflare (TCP/HTTP2)..." } else { "Preparing verified HTTPS link..." }
     $TunnelLinkText.Foreground = Set-Brush "#948AA3"
     Set-TunnelBadge -Text "Starting" -BgHex "#F3EFF9" -TextHex "#7A7089"
+
+    $cfArgs = @("tunnel", "--no-autoupdate")
+    if ($Protocol -eq "http2") { $cfArgs += @("--protocol", "http2") }
+    $cfArgs += @("--url", "http://127.0.0.1:$($script:port)")
 
     for ($attempt = 1; $attempt -le 5; $attempt++) {
         try {
             $script:cfProc = Start-Process -FilePath $script:cloudflaredExe `
-                -ArgumentList @("tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:$($script:port)") `
+                -ArgumentList $cfArgs `
                 -WorkingDirectory $Root `
                 -WindowStyle Hidden `
                 -RedirectStandardOutput $script:cfOut `
@@ -2521,6 +2545,35 @@ function Start-CloudflaredTunnel {
             Start-Sleep -Seconds 1
         }
     }
+}
+
+function Try-NextTunnelTier {
+    param([string]$FailStage = "Tunnel failed")
+    Stop-TunnelVerifier
+    if ($script:tunnelProvider -eq "cloudflare") {
+        try {
+            Set-BootProgress -Percent 64 -Stage "Retrying Cloudflare over TCP (HTTP/2)..." -Eta "About 6–10s remaining"
+            Set-Status "Cloudflare QUIC failed — retrying over TCP (HTTP/2)..."
+            Start-CloudflaredTunnel -Protocol "http2"
+            return
+        } catch {}
+    }
+    if ($script:tunnelProvider -eq "cloudflare" -or $script:tunnelProvider -eq "cloudflare_http2") {
+        try {
+            Start-FallbackSshTunnel
+            return
+        } catch {}
+    }
+    # Keep local server + TikTok Live + Desktop Overlay running even if public tunnel failed!
+    $script:tunnelFailed = $true
+    $script:phase = "running"
+    $RetryTunnelBtn.Visibility = "Visible"
+    $TunnelLinkText.Text = "Tunnel disconnected — click Retry"
+    $TunnelLinkText.Foreground = Set-Brush "#B8554B"
+    Set-BootProgress -Percent 100 -Stage $FailStage -Eta "Click Retry or check internet"
+    $BootProgressFill.Background = Set-Brush "#D9756C"
+    Set-TunnelBadge -Text "Disconnected" -BgHex "#FDECE9" -TextHex "#8E3D35"
+    Set-Status "HTTPS tunnel could not connect — click Retry (local overlay still works)."
 }
 
 function Cleanup-Processes {
@@ -2882,6 +2935,24 @@ $ConnectToggleBtn.Add_Click({
 $UsernameBox.Add_KeyDown({
     if ($_.Key -eq "Return") {
         Invoke-ConnectAction
+    }
+})
+
+$RetryTunnelBtn.Add_Click({
+    if ($script:phase -eq "running" -or $script:phase -eq "error") {
+        $script:tunnelFailed = $false
+        $script:phase = "starting_tunnel"
+        $script:phaseStartedAt = Get-Date
+        $BootLoaderPanel.Visibility = "Visible"
+        $BootLoaderPanel.Opacity = 1.0
+        $BootProgressFill.Background = Set-Brush "#8764B8"
+        Set-BootProgress -Percent 60 -Stage "Reconnecting HTTPS tunnel..." -Eta "About 6–12s remaining"
+        Set-Status "Reconnecting HTTPS tunnel..."
+        try {
+            Start-CloudflaredTunnel -Protocol "quic"
+        } catch {
+            Try-NextTunnelTier -FailStage "Tunnel failed to start"
+        }
     }
 })
 
@@ -3357,18 +3428,7 @@ $timer.Add_Tick({
 
         "starting_tunnel" {
             if ($script:cfProc -and $script:cfProc.HasExited) {
-                Stop-TunnelVerifier
-                if ($script:tunnelProvider -eq "cloudflare") {
-                    try {
-                        Start-FallbackSshTunnel
-                        return
-                    } catch {}
-                }
-                $script:phase = "error"
-                Set-BootProgress -Percent 100 -Stage "Tunnel exited" -Eta "Click Logs for details"
-                $BootProgressFill.Background = Set-Brush "#D9756C"
-                Set-TunnelBadge -Text "Failed" -BgHex "#FDECE9" -TextHex "#8E3D35"
-                Set-Status "HTTPS tunnel exited. Check Logs."
+                Try-NextTunnelTier -FailStage "Tunnel exited"
                 return
             }
             $combined = ""
@@ -3416,6 +3476,8 @@ $timer.Add_Tick({
                 Stop-TunnelVerifier
                 if ($vRes -and $vRes[0].Ok) {
                     $script:tunnelRegistered = $true
+                    $script:tunnelFailed = $false
+                    $RetryTunnelBtn.Visibility = "Collapsed"
                     $TunnelLinkText.Text = $script:tunnelUrl
                     $TunnelLinkText.Foreground = Set-Brush "#6B4EA0"
                     Set-TunnelBadge -Text "Running" -BgHex "#E4F8EF" -TextHex "#25644B"
@@ -3425,34 +3487,14 @@ $timer.Add_Tick({
                     try { [System.Windows.Clipboard]::SetText($script:tunnelUrl) } catch {}
                     Set-Status "Verified HTTPS link ready & copied — paste into TikTok Live Studio."
                     $script:phase = "running"
-                } elseif ($script:tunnelProvider -eq "cloudflare") {
-                    try {
-                        Start-FallbackSshTunnel
-                    } catch {
-                        $script:phase = "error"
-                        Set-BootProgress -Percent 100 -Stage "Tunnel verification failed" -Eta "Check internet connection"
-                        $BootProgressFill.Background = Set-Brush "#D9756C"
-                        Set-TunnelBadge -Text "Failed" -BgHex "#FDECE9" -TextHex "#8E3D35"
-                    }
                 } else {
-                    $script:phase = "error"
-                    Set-BootProgress -Percent 100 -Stage "Tunnel verification failed" -Eta "Check internet connection"
-                    $BootProgressFill.Background = Set-Brush "#D9756C"
-                    Set-TunnelBadge -Text "Failed" -BgHex "#FDECE9" -TextHex "#8E3D35"
-                    Set-Status "Could not verify HTTPS tunnel. Check internet connection."
+                    Try-NextTunnelTier -FailStage "Tunnel verification failed"
                 }
             } elseif (-not $script:tunnelUrl -and (((Get-Date) - $script:phaseStartedAt).TotalSeconds -gt 20)) {
-                if ($script:tunnelProvider -eq "cloudflare") {
-                    try {
-                        Start-FallbackSshTunnel
-                        return
-                    } catch {}
-                }
-                $script:phase = "error"
-                Set-BootProgress -Percent 100 -Stage "Tunnel timed out" -Eta "Check internet connection"
-                $BootProgressFill.Background = Set-Brush "#D9756C"
-                Set-TunnelBadge -Text "Timed out" -BgHex "#FDECE9" -TextHex "#8E3D35"
-                Set-Status "Timed out creating HTTPS link."
+                Try-NextTunnelTier -FailStage "Tunnel timed out"
+            } elseif ($script:tunnelUrl -and -not $script:tunnelVerifyAsync -and (((Get-Date) - $script:tunnelUrlFoundAt).TotalSeconds -gt 18)) {
+                # URL printed but tunnel never registered (e.g., QUIC blocked by router/firewall)
+                Try-NextTunnelTier -FailStage "Tunnel registration timed out"
             }
         }
 
@@ -3462,12 +3504,12 @@ $timer.Add_Tick({
                 Set-Status "Local server stopped. Check Logs."
                 return
             }
-            if ($script:cfProc -and $script:cfProc.HasExited) {
+            if (-not $script:tunnelFailed -and $script:cfProc -and $script:cfProc.HasExited) {
                 Set-TunnelBadge -Text "Reconnecting" -BgHex "#FFF4E4" -TextHex "#8A5E25"
-                Set-Status "Cloudflare tunnel closed. Reopening..."
+                Set-Status "HTTPS tunnel closed. Reopening..."
                 $script:phase = "starting_tunnel"
                 $script:phaseStartedAt = Get-Date
-                Start-CloudflaredTunnel
+                Start-CloudflaredTunnel -Protocol "quic"
                 return
             }
         }

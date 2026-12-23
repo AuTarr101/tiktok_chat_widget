@@ -1,6 +1,6 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.5",
   "repo": "AuTarr101/tiktok_chat_widget",
   "branch": "main",
-  "notes": "Fix Save & Apply echo/persistence bugs, add proper On/Off toggle for Auto-fade chat when idle, fix Desktop Overlay WPF opacity lock & filter history leak, and smooth empty-container wake handling"
+  "notes": "Fix tunnel disconnects: 3-tier automatic fallback (Cloudflare QUIC -> Cloudflare TCP/HTTP2 -> localhost.run SSH), longer DNS/HTTPS verification with auto-flush, keep local overlay/TikTok Live running if tunnel fails, and add one-click Retry button"
 }
